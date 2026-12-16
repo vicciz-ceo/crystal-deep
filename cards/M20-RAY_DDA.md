@@ -126,7 +126,7 @@ Results: HIT_SIDE = 1, HIT_CELL = 2, SIDE_Y = 0x78000, MAP = (11, 23). PERP_DIST
 5. LINE_H (about 25 bytes): ECX = EAX (R-MOV-RR; ECX now holds PERP_DIST for the rest of the module); EAX = 0x00C80000 (R-MOV-IMM32, immediate `00 00 C8 00`); EDX = 0 (R-XOR-RR); `div ecx` (R-DIV: EDX:EAX = 0:0xC80000 before, EAX = quotient after, EDX = remainder); `test eax, eax`; JNE to LSTORE; EAX = 1 (R-MOV-IMM32, immediate `01 00 00 00`); LSTORE: [LINE_H] = EAX (R-ABS-STORE-EAX).
 6. TEX_X (about 97 bytes): `cmp dword [HIT_SIDE], 0` (R-ABS-ALU-IMM8); JNE to TY.
    - TX (HIT_SIDE 0): EAX = ECX (R-MOV-RR); `imul dword [RAY_DIR_Y]` (R-ABS-F7, n = 5: EDX:EAX = EAX x [RAY_DIR_Y] signed); `shrd eax, edx, 16` (R-SHRD-IMM, source EDX); `add eax, [POS_Y]` (R-ABS-ALU-LOAD); AND EAX with 0xFFFF (R-AND-EAX-IMM, immediate `FF FF 00 00`); `shr eax, 10` (R-SHR-IMM); `cmp dword [RAY_DIR_X], 0` (R-ABS-ALU-IMM8, n = 7); JGE to TSTORE (R-JGE); XOR EAX with 63 (R-XOR-EAX-IMM, immediate `3F 00 00 00`); short jump to TSTORE.
-   - TY (HIT_SIDE 1): the same with RAY_DIR_X for the product, POS_X for the add, and the flip test `cmp dword [RAY_DIR_Y], 0` with JLE to TSTORE (R-JLE).
+   - TY (HIT_SIDE 1): first EAX = ECX again (R-MOV-RR: the TX branch's reload is skipped by the JNE, so TY needs its own; without it EAX still holds the LINE_H quotient), then the same as TX with RAY_DIR_X for the product, POS_X for the add, and the flip test `cmp dword [RAY_DIR_Y], 0` with JLE to TSTORE (R-JLE).
    - TSTORE: [TEX_X] = EAX (R-ABS-STORE-EAX); `ret` (R-RET).
 
 **Byte budget**: 40 + 89 + 24 + 44 + 25 + 97 + 1 (ret) = about 320; **about 320 bytes of the 512**, so there is room. Do not shorten anything; do not move code into the unused 200 bytes.
