@@ -456,6 +456,7 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 - `tools/fps` measures the unpatched game by matching title screenshots to the model's camera angle: 59.4 to 60.0 frames per second in v86. One frame's work is about 5 ms (median).
 - `tools/model/compare.py`: speaker events stamped at the same time as BOOT's last breadcrumb belong to the program (the runner's clock has 0.1 ms steps). This fixed MAIN's test; MAIN's bytes did not change.
 - The web page as built (section 4): one file from `tools/web`, the program embedded and assembled in the page, v86 from jsDelivr, the bytes of every part on show, a stopped-PC message.
+- All 34 module tests pass with the final code, in one run of every test (2026-12-16).
 
 ### v0.4 (from the workshop: the reference card's checks, the model, the tests and their review)
 
