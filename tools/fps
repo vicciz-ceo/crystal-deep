@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Crystal Deep frame rate: tools/fps [IMAGE] [--runs N] [--times 3,4,6,9] [--out DIR]
+
+Measures how many frames per second the real game (no patch: PRESENT's real WAIT_TICK, paced by the PIT at 60 Hz)
+reaches in v86, without reading emulator memory. On the title screen the camera turns by one angle unit in every
+frame (ANGLE += 1, 1024 units a full turn), so a screenshot of the title tells which frame is on the screen.
+
+  1. builds the game image (tools/build image -o build/game.img --game) unless IMAGE is given;
+  2. runs it with tools/run (no patch), screenshots of the title at the given seconds after the BDFVP breadcrumbs
+     (the run ends as a HANG because the game never sends HALT: expected, the screenshots are kept);
+  3. finds the ANGLE of each screenshot: the model renders the title (M23 camera, M22 render, M29 title text) for a
+     candidate angle and the picture, in real colours, must equal the screenshot pixel for pixel (candidates are tried
+     in the order of distance from the angle the elapsed time predicts);
+  4. prints angle and time of each screenshot, the frames per second between them, and the overall figure.
+
+Times are the emulator-clock times ("t") the runner records for the BDFVP text and for each screenshot.
+Exit status: 0 done, 1 a screenshot matched no angle or a run failed.
+"""
+import argparse
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import layout  # noqa: E402
+from model import rom  # noqa: E402
+from model.game import GameModel  # noqa: E402
+from model.tests import m01  # noqa: E402
+
+T = layout.TABLES
+FULL_TURN = 1024
+
+
+def build_image(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    r = subprocess.run([os.path.join(ROOT, "tools", "build"), "image", "-o", path, "--game"], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("build failed:\n" + r.stdout + r.stderr)
+
+
+def run_game(image, times, out):
+    plan_steps, prev = [], 0
+    for i, s in enumerate(times):
+        plan_steps += [{"wait_ms": int(round((s - prev) * 1000))}, {"screenshot": "t%d" % i}]
+        prev = s
+    plan = {"timeout_ms": int(prev * 1000) + 30000, "idle_ms": 600000,
+            "on_text": [{"text": "BDFVP", "occurrence": 1, "do": plan_steps}],
+            "stop": {"text": "\x00NEVER\x00", "occurrence": 1, "extra_ms": 0}}
+    os.makedirs(out, exist_ok=True)
+    pj = os.path.join(out, "plan.json")
+    with open(pj, "w") as f:
+        json.dump(plan, f)
+    r = subprocess.run([os.path.join(ROOT, "tools", "run"), image, "--plan", pj, "--out", out], cwd=ROOT,
+                       capture_output=True, text=True)
+    with open(os.path.join(out, "result.json")) as f:
+        res = json.load(f)
+    if res["status"] == "error" or res.get("crash"):
+        sys.exit("run failed (%s): %s\n%s" % (res["status"], res.get("error") or res["reason"], r.stdout))
+    return res
+
+
+class TitleRenderer:
+    """The model's title picture (real colours, as bytes R,G,B per pixel) for a given ANGLE, cached."""
+
+    def __init__(self):
+        self.m = m01.title_image().new_machine()
+        self.gm = GameModel(self.m, draw=set())
+        self.gm.start()
+        self.cache = {}
+
+    def rgb(self, angle):
+        a = angle % FULL_TURN
+        if a not in self.cache:
+            m = self.m
+            m.setg("ANGLE", a)
+            for name in ("M23", "M22", "M29"):                      # the title frame: camera, render, title text
+                self.gm._call(name)
+            idx = bytes(m.read(T["BACKBUF"], T["BACKBUF_SIZE"]))
+            pal = [tuple(rom.canvas_rgb(v) for v in e) for e in m.dac]
+            lut = [bytes(c) for c in pal]
+            self.cache[a] = b"".join(lut[i] for i in idx)
+        return self.cache[a]
+
+    def find(self, shot, predicted):
+        """Angle (mod 1024) within +-255 of the prediction whose picture equals the screenshot, nearest first; None if none."""
+        p = int(round(predicted))
+        for d in range(FULL_TURN // 4):   # window of 511 angles: pictures 512 apart can look alike, so never search a wider one
+            for a in ((p + d, p - d) if d else (p,)):
+                if self.rgb(a) == shot:
+                    return a % FULL_TURN
+        return None
+
+
+def measure(image, times, out, rend):
+    res = run_game(image, times, out)
+    on = res["on_text"][0]
+    t0 = on["t"]
+    shots = {s["name"]: s for s in res["screenshots"]}
+    rows, ang_prev, t_prev, pred_rate = [], None, None, 60.0
+    for i in range(len(times)):
+        s = shots.get("t%d" % i)
+        if s is None:
+            sys.exit("screenshot t%d missing (run %s: %s)" % (i, res["status"], res["reason"]))
+        with open(os.path.join(out, s["rgb"]), "rb") as f:
+            px = f.read()
+        if ang_prev is None:
+            predicted = (s["t"] - t0) / 1000.0 * 60        # the first frame comes soon after BDFVP; the search goes both ways
+        else:
+            predicted = ang_prev + (s["t"] - t_prev) / 1000.0 * pred_rate
+        a = rend.find(px, predicted)
+        if a is None:
+            print("  screenshot t%d (%s): no angle matches the model's title picture" % (i, s["png"]))
+            return None
+        off = (a - predicted + FULL_TURN / 2) % FULL_TURN - FULL_TURN / 2
+        if abs(off) > 30:
+            print("  warning: screenshot t%d matched angle %d, %.0f units from the time prediction" % (i, a, off))
+        if ang_prev is None:
+            ang = a
+        else:
+            ang = ang_prev + (a - ang_prev) % FULL_TURN
+        rows.append((s["t"] - t0, ang))
+        ang_prev, t_prev = ang, s["t"]
+    return rows, t0, res
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("image", nargs="?", help="a game image (default: build build/game.img with tools/build image --game)")
+    ap.add_argument("--runs", type=int, default=1, help="how many runs (default 1)")
+    ap.add_argument("--times", default="3,4,6,9", help="seconds after BDFVP of the screenshots (default 3,4,6,9)")
+    ap.add_argument("--out", help="folder for the run folders (default: a new folder under build/)")
+    a = ap.parse_args()
+    times = [float(x) for x in a.times.split(",")]
+    if sorted(times) != times or len(times) < 2:
+        sys.exit("--times: at least two increasing numbers")
+    if any(b - a_ >= 15 for a_, b in zip(times, times[1:])):
+        sys.exit("--times: gaps of 15 s or more are not allowed (the angle wraps every 17.07 s and the frame count would be lost)")
+    image = a.image
+    if not image:
+        image = os.path.join(ROOT, "build", "game.img")
+        build_image(image)
+    base = a.out or tempfile.mkdtemp(prefix="fps-", dir=_build_dir())
+    rend = TitleRenderer()
+    overall = []
+    for n in range(a.runs):
+        out = os.path.join(base, "run%d" % (n + 1))
+        r = measure(image, times, out, rend)
+        if r is None:
+            return 1
+        rows, t0, res = r
+        print("run %d (%s; BDFVP at emulator t = %d ms; the run ends as %s, as expected)" % (n + 1, out, t0, res["status"].upper()))
+        print("  %-10s %-10s %-8s %s" % ("t after BDFVP", "angle", "frames", "fps since the previous screenshot"))
+        for k, (t, ang) in enumerate(rows):
+            if k == 0:
+                print("  %10.3f s %-10d" % (t / 1000, ang))
+            else:
+                dt, df = (t - rows[k - 1][0]) / 1000, ang - rows[k - 1][1]
+                print("  %10.3f s %-10d %-8d %.2f" % (t / 1000, ang, df, df / dt))
+        dt, df = (rows[-1][0] - rows[0][0]) / 1000, rows[-1][1] - rows[0][1]
+        fps = df / dt
+        overall.append(fps)
+        print("  overall: %d frames in %.3f s = %.2f fps (%.1f%% of 60; one run is good to about +-0.5 fps: screenshot times are uncertain by tens of ms, use longer --times spans or --runs for more)" % (df, dt, fps, fps / 60 * 100))
+    if len(overall) > 1:
+        print("overall fps of the runs: " + ", ".join("%.2f" % x for x in overall) + "; mean %.2f, min %.2f, max %.2f, stdev %.2f" % (
+            statistics.mean(overall), min(overall), max(overall), statistics.pstdev(overall)))
+    return 0
+
+
+def _build_dir():
+    d = os.path.join(ROOT, "build")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+if __name__ == "__main__":
+    sys.exit(main())
