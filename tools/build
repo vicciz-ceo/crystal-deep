@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Crystal Deep build tool: lint, ruler, image.
+
+This tool never interprets bytes. It counts tokens, checks the BOOT signature
+(55 AA) and copies bytes to places. Run 'tools/build --help' for examples.
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import layout  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HEX = set("0123456789abcdefABCDEF")
+
+
+class Tok:
+    __slots__ = ("line", "col", "text", "ok")
+
+    def __init__(self, line, col, text, ok):
+        self.line, self.col, self.text, self.ok = line, col, text, ok
+
+
+def tokenize(text):
+    """Return (tokens, errors). errors = [(line, col, message)]. Tokens carry ok=True when valid."""
+    toks, errs = [], []
+    for ln, raw in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1):
+        i, n = 0, len(raw)
+        while i < n:
+            if raw[i] in " \t":
+                i += 1
+                continue
+            j = i
+            while j < n and raw[j] not in " \t":
+                j += 1
+            t = raw[i:j]
+            bad = [k for k, ch in enumerate(t) if ch not in HEX]
+            if bad:
+                for k in bad:
+                    ch = t[k]
+                    if ch in "Oo":
+                        hint = " (the letter O? write the digit 0)"
+                    elif ch in "lI":
+                        hint = " (the letter %s? write the digit 1)" % ch
+                    elif ch in "#;/":
+                        hint = " (comments are not allowed: a program file holds only hex bytes)"
+                    elif ch in "gG" or ch.isalpha():
+                        hint = " (hex digits are 0-9 and A-F)"
+                    elif ch == ",":
+                        hint = " (separate bytes with spaces only)"
+                    else:
+                        hint = ""
+                    shown = ch if ch.isprintable() else repr(ch)
+                    errs.append((ln, i + k + 1, "'%s' is not a hex digit%s" % (shown, hint)))
+                toks.append(Tok(ln, i + 1, t, False))
+            elif len(t) != 2:
+                if len(t) == 1:
+                    why = "write a leading zero, for example 0%s" % t
+                else:
+                    why = ("write each byte as exactly two hex digits, separated by spaces"
+                           if len(t) > 2 else "")
+                errs.append((ln, i + 1, "token '%s' has %d hex digit%s: %s"
+                             % (t, len(t), "" if len(t) == 1 else "s", why)))
+                toks.append(Tok(ln, i + 1, t, False))
+            else:
+                toks.append(Tok(ln, i + 1, t, True))
+            i = j
+    return toks, errs
+
+
+def module_id(path):
+    return os.path.splitext(os.path.basename(path))[0]
+
+
+def check_file(path, mid=None, limit=None, base_known=True):
+    """Lint a file. Returns (bytes list, errors, tokens, limit)."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        return [], [(1, 1, "cannot read file: %s" % e.strerror)], [], limit
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as e:
+        # report the first non-ASCII position, then continue on a lossy copy
+        text = raw.decode("ascii", errors="replace")
+    mid = mid or module_id(path)
+    toks, errs = tokenize(text)
+    mod = layout.MODULE_BY_ID.get(mid)
+    if limit is None and mod:
+        limit = mod["max_size"]
+    good = [t for t in toks if t.ok]
+    data = [int(t.text, 16) for t in good]
+    if not toks:
+        errs.append((1, 1, "file has no bytes: write the program as two-digit hex bytes"))
+    if limit is not None and len(data) > limit:
+        t = good[limit]
+        errs.append((t.line, t.col, "%s has %d bytes but its slot holds %d (%d too many)"
+                     % (mid, len(data), limit, len(data) - limit)))
+    if mid == "M00" and data and not any(not t.ok for t in toks):
+        last = toks[-1]
+        if len(data) != 512:
+            errs.append((last.line, last.col, "M00 must be exactly 512 bytes, not %d (%s)" % (
+                len(data), "pad with 00 up to byte 510, then 55 AA" if len(data) < 512 else "remove the extra bytes")))
+        elif data[510:] != [0x55, 0xAA]:
+            errs.append((last.line, last.col, "M00 must end with 55 AA (the boot signature), but ends with %02X %02X"
+                         % (data[510], data[511])))
+    errs.sort()
+    return data, errs, toks, limit
+
+
+def report(path, errs):
+    for ln, col, msg in errs:
+        print("%s:%d:%d: %s" % (path, ln, col, msg))
+
+
+def cmd_lint(args):
+    files = args.files
+    if not files:
+        d = args.src
+        files = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".hex")) if os.path.isdir(d) else []
+        if not files:
+            print("no src/*.hex files found in %s" % d)
+    bad = 0
+    for p in files:
+        data, errs, _, limit = check_file(p)
+        if errs:
+            bad += 1
+            report(p, errs)
+        else:
+            mid = module_id(p)
+            if limit is None:
+                print("%s: %d bytes (no slot known for '%s')" % (mid, len(data), mid))
+            else:
+                print("%s: %d bytes used, slot %d, %d free" % (mid, len(data), limit, limit - len(data)))
+    return 1 if bad else 0
+
+
+def parse_addr(s):
+    try:
+        return int(s, 0)
+    except ValueError:
+        raise argparse.ArgumentTypeError("'%s' is not an address (write it like 0x8400)" % s)
+
+
+def cmd_ruler(args):
+    path = args.file
+    mid = module_id(path)
+    mod = layout.MODULE_BY_ID.get(mid)
+    base = args.base
+    if base is None:
+        if not mod:
+            print("error: '%s' is not a module name; give the start address with --base 0xADDR" % mid)
+            return 2
+        base = mod["slot"]
+    data, errs, toks, limit = check_file(path, limit=(mod["max_size"] if (mod and args.base is None) else None))
+    try:
+        with open(path, "rb") as f:
+            text = f.read().decode("ascii", errors="replace")
+    except OSError:
+        report(path, errs)
+        return 1
+    if errs:
+        report(path, errs)
+        print()
+    used = len(data)
+    if limit is not None:
+        print("file %s  base 0x%04X  %d of %d bytes used, %d free" % (path, base, used, limit, limit - used))
+    else:
+        print("file %s  base 0x%04X  %d bytes" % (path, base, used))
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    bad_by_line = {}
+    for t in toks:
+        if not t.ok:
+            bad_by_line.setdefault(t.line, []).append(t)
+    pos = 0
+    ok_by_line = {}
+    for t in toks:
+        if t.ok:
+            ok_by_line[t.line] = ok_by_line.get(t.line, 0) + 1
+    for ln, s in enumerate(lines, 1):
+        print("%5d  0x%04X  %+5d  %s" % (ln, base + pos, pos, s.rstrip()))
+        for t in bad_by_line.get(ln, []):
+            print("%s^ bad token '%s' (not counted)" % (" " * (22 + t.col - 1), t.text))
+        pos += ok_by_line.get(ln, 0)
+    print("end   0x%04X  %+5d" % (base + pos, pos))
+    return 1 if errs else 0
+
+
+def read_raw(path, maxlen, what):
+    try:
+        with open(path, "rb") as f:
+            b = f.read()
+    except OSError as e:
+        raise BuildError("cannot read %s '%s': %s" % (what, path, e.strerror))
+    if len(b) > maxlen:
+        raise BuildError("%s '%s' has %d bytes but the area holds %d (%d too many)"
+                         % (what, path, len(b), maxlen, len(b) - maxlen))
+    return b
+
+
+class BuildError(Exception):
+    pass
+
+
+def cmd_image(args):
+    parts = []  # (label, addr, bytes, source)
+    errors = []
+
+    def add_hex(label, path, addr, mid, limit):
+        data, errs, _, _ = check_file(path, mid=mid, limit=limit)
+        if errs:
+            report(path, errs)
+            errors.append(path)
+            return
+        parts.append((label, addr, bytes(data), path))
+
+    try:
+        if args.game:
+            for m in layout.GAME_MODULES:
+                p = os.path.join(args.src, m["id"] + ".hex")
+                if not os.path.exists(p):
+                    errors.append(p)
+                    print("error: --game needs every module, but %s is missing (%s %s)" % (p, m["id"], m["name"]))
+                    continue
+                add_hex("%s %s" % (m["id"], m["name"]), p, m["slot"], m["id"], m["max_size"])
+        for spec in args.use or []:
+            mid, _, path = spec.partition("=")
+            m = layout.MODULE_BY_ID.get(mid)
+            if not m:
+                raise BuildError("--use %s: unknown module id (known: %s)" % (spec, ", ".join(x["id"] for x in layout.MODULES)))
+            p = path or os.path.join(args.src, mid + ".hex")
+            if not os.path.exists(p):
+                errors.append(p)
+                print("error: --use %s: file %s does not exist" % (spec, p))
+                continue
+            add_hex("%s %s" % (mid, m["name"]), p, m["slot"], mid, m["max_size"])
+        for spec in args.at or []:
+            a, eq, path = spec.partition("=")
+            if not eq:
+                raise BuildError("--at %s: write it as --at 0xADDR=PATH" % spec)
+            try:
+                addr = int(a, 0)
+            except ValueError:
+                raise BuildError("--at %s: '%s' is not an address" % (spec, a))
+            if addr < layout.BASE or addr >= layout.BASE + layout.IMAGE_SIZE:
+                raise BuildError("--at %s: address 0x%X is outside the image (0x%X-0x%X)" % (
+                    spec, addr, layout.BASE, layout.BASE + layout.IMAGE_SIZE - 1))
+            if not os.path.exists(path):
+                errors.append(path)
+                print("error: --at %s: file %s does not exist" % (spec, path))
+                continue
+            add_hex("at 0x%04X" % addr, path, addr, "\0at", layout.BASE + layout.IMAGE_SIZE - addr)
+        if args.fixture:
+            parts.append(("fixture", layout.FIXTURE, read_raw(args.fixture, layout.FIXTURE_SIZE, "fixture"), args.fixture))
+        if args.descriptor:
+            parts.append(("descriptor", layout.DESCRIPTOR,
+                          read_raw(args.descriptor, layout.DESCRIPTOR_SIZE, "descriptor"), args.descriptor))
+        if not args.game and not parts and not errors:
+            raise BuildError("nothing to place: give --game or at least one --use / --at / --fixture / --descriptor")
+        if errors:
+            print("no image written: %d file(s) had problems" % len(errors))
+            return 1
+        end_img = layout.BASE + layout.IMAGE_SIZE
+        for label, addr, data, src in parts:
+            if addr + len(data) > end_img:
+                raise BuildError("%s (%s) ends at 0x%X, past the end of the image (0x%X)" % (label, src, addr + len(data), end_img))
+            if addr == layout.BASE and (len(data) != 512 or data[510:512] != b"\x55\xAA"):
+                raise BuildError("%s (%s) is at 0x7C00, so it must be exactly 512 bytes ending in 55 AA (it has %d bytes)"
+                                 % (label, src, len(data)))
+        ordered = sorted(parts, key=lambda p: p[1])
+        for i, a in enumerate(ordered):
+            for b in ordered[i + 1:]:
+                lo, hi = max(a[1], b[1]), min(a[1] + len(a[2]), b[1] + len(b[2]))
+                if lo < hi:
+                    raise BuildError("%s (%s) and %s (%s) overlap at 0x%04X-0x%04X"
+                                     % (a[0], a[3], b[0], b[3], lo, hi - 1))
+    except BuildError as e:
+        print("error: %s" % e)
+        return 1
+    img = bytearray([layout.FILL]) * layout.IMAGE_SIZE
+    for label, addr, data, src in parts:
+        off = addr - layout.BASE
+        img[off:off + len(data)] = data
+    with open(args.output, "wb") as f:
+        f.write(img)
+    print("image %s: %d bytes, filled with %02X" % (args.output, len(img), layout.FILL))
+    for label, addr, data, src in ordered:
+        print("  0x%04X-0x%04X  %5d bytes  %s  <- %s" % (addr, addr + max(len(data), 1) - 1, len(data), label, src))
+    return 0
+
+
+EPILOG = """\
+examples:
+  tools/build lint                      check every src/*.hex
+  tools/build lint src/M04.hex          check one file
+  tools/build ruler src/M04.hex         show the address of every line
+  tools/build ruler snippet.hex --base 0x8400
+  tools/build image -o /tmp/game.img --game
+  tools/build image -o /tmp/t.img --use T01 --use M02 --use M04=/tmp/m04.hex \\
+        --at 0x8300=/tmp/probe.hex --fixture fx.bin --descriptor cmds.bin
+"""
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="build", description="Crystal Deep build tool (never interprets bytes: it counts, checks 55 AA, and copies).",
+                                 epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    default_src = os.path.join(ROOT, "src")
+
+    p = sub.add_parser("lint", help="check program files",
+                       description="Check hex files: only two-digit hex bytes separated by spaces/tabs/newlines, "
+                                   "within the module's slot size. M00 must be 512 bytes ending 55 AA. "
+                                   "With no FILE, checks every src/*.hex. Exit 0 if clean, 1 otherwise.",
+                       epilog="example:\n  tools/build lint src/M04.hex", formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("files", nargs="*", metavar="FILE")
+    p.add_argument("--src", default=default_src, help="folder used when no FILE is given (default: src/)")
+    p.set_defaults(fn=cmd_lint)
+
+    p = sub.add_parser("ruler", help="show the address of every line",
+                       description="Print one row per line: line number, address, offset from the base, and the text. "
+                                   "The base defaults to the module's slot (from the file name); other files need --base.",
+                       epilog="example:\n  tools/build ruler src/M04.hex\n  tools/build ruler snippet.hex --base 0x8400",
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("file", metavar="FILE")
+    p.add_argument("--base", type=parse_addr, default=None, metavar="0xADDR")
+    p.set_defaults(fn=cmd_ruler)
+
+    p = sub.add_parser("image", help="write an 18,432-byte disk image",
+                       description="Write an image pre-filled with CC. --game places every module (M01 at 0x7E00, no T01). "
+                                   "Otherwise name the parts: --use ID (src/ID.hex at ID's slot), --use ID=PATH, "
+                                   "--at 0xADDR=PATH. --fixture goes to 0xA700 (max 2304 bytes), --descriptor to 0xB000 (max 5120). "
+                                   "Overlaps, out-of-image parts and lint errors are refused.",
+                       epilog="example:\n  tools/build image -o /tmp/game.img --game\n"
+                              "  tools/build image -o /tmp/t.img --use M00 --use T01 --use M02 --descriptor cmds.bin",
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("-o", "--output", required=True, metavar="OUT")
+    p.add_argument("--game", action="store_true")
+    p.add_argument("--use", action="append", metavar="ID[=PATH]")
+    p.add_argument("--at", action="append", metavar="0xADDR=PATH")
+    p.add_argument("--fixture", metavar="FILE.bin")
+    p.add_argument("--descriptor", metavar="FILE.bin")
+    p.add_argument("--src", default=default_src, help="folder holding ID.hex files (default: src/)")
+    p.set_defaults(fn=cmd_image)
+
+    args = ap.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
