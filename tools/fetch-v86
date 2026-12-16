@@ -1,0 +1,44 @@
+#!/bin/bash
+# Puts the v86 0.4.0 npm package in vendor/v86@0.4.0 (gitignored) and checks the SHA-256 of
+# build/index.js and build/binaries.js against DESIGN.md section 4. Fails loudly on a mismatch.
+# If vendor/v86@0.4.0 is missing: copy it from probes/harness/npm/v86@0.4.0 when that exists,
+# otherwise fetch it with `npm pack v86@0.4.0` in a temporary folder and unpack it there.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+dest=$root/vendor/v86@0.4.0
+cache=$root/probes/harness/npm/v86@0.4.0
+want_index=1bda00bc006fc7a3e5441674f6a3ce0a34d8480f9d4619acca231343bbca3d01
+want_binaries=596e019111c0667505951b9f2b799698fde25a70bb6d444e0470c9132ebd2aff
+
+if [ ! -d "$dest" ]; then
+  mkdir -p "$root/vendor"
+  if [ -d "$cache" ]; then
+    echo "fetch-v86: copying $cache" >&2
+    cp -r "$cache" "$dest"
+  else
+    echo "fetch-v86: npm pack v86@0.4.0" >&2
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    (cd "$tmp" && npm pack v86@0.4.0 >/dev/null && tar xzf v86-0.4.0.tgz)
+    mv "$tmp/package" "$dest"
+  fi
+fi
+
+fail=0
+check() {  # file, expected sha256
+  local got
+  got=$(sha256sum "$dest/build/$1" 2>/dev/null | cut -d' ' -f1 || true)
+  if [ "$got" != "$2" ]; then
+    echo "fetch-v86: HASH MISMATCH for $dest/build/$1" >&2
+    echo "  expected $2" >&2
+    echo "  actual   ${got:-<missing file>}" >&2
+    fail=1
+  fi
+}
+check index.js "$want_index"
+check binaries.js "$want_binaries"
+if [ "$fail" != 0 ]; then
+  echo "fetch-v86: FAILED. Delete $dest and run again, or fix DESIGN.md section 4 if the package really changed." >&2
+  exit 1
+fi
+echo "fetch-v86: ok, $dest (index.js and binaries.js match DESIGN.md section 4)"

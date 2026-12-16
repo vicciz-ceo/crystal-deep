@@ -1,0 +1,365 @@
+#!/usr/bin/env node
+// tools/run IMAGE [--plan PLAN.json] [--out DIR] [--timeout MS]
+//
+// The Crystal Deep test runner. Boots IMAGE as a floppy in v86 0.4.0 inside headless Chromium (Playwright),
+// records the serial port, the PC speaker events and screenshots, answers SYNC lines, sends keys, and reports a
+// crash or a hang. It uses only these emulator interfaces: constructing V86Starter, keyboard_send_scancodes,
+// serial0_send, add_listener ('serial0-output-char', 'pcspeaker-*', lifecycle events) and the pixels of the
+// screen canvas. It never reads emulator memory or CPU state.
+//
+// IMAGE      the program image, at most 1,474,560 bytes (the game image has 18,432); the runner pads it with
+//            zeros to exactly 1,474,560 bytes (a shorter floppy makes v86 guess a smaller geometry).
+// --plan     a JSON file (below). Without it the defaults apply: stop at "HALT\n", timeout 20,000 ms.
+// --out      output folder (created if missing). Default: a new folder /tmp/crystal-run-XXXXXX.
+// --timeout  hang timeout in ms (overrides the plan's timeout_ms).
+// The emulator files come from vendor/v86@0.4.0 (run tools/fetch-v86); their SHA-256 (build/index.js,
+// build/binaries.js: DESIGN.md section 4) is checked before every run, and the runner refuses to run on a mismatch.
+//
+// PLAN (JSON; every field optional; unknown fields are an error):
+//   { "timeout_ms": 20000,
+//     "syncs": { "1": [ {"screenshot": "title"} ],
+//                "2": [ {"keys": ["1C","9C"]}, {"wait_ms": 300}, {"screenshot": "after"} ] },
+//     "on_text": [ {"text": "P", "occurrence": 1, "do": [ {"keys": ["1E","9E"]} ]} ],
+//     "stop": {"text": "HALT\n", "occurrence": 1, "extra_ms": 100},
+//     "expect_crash": false }
+//   syncs     SYNC (DESIGN.md section 9, TESTRUN op 8): when the program sends a complete line "S " + 8 uppercase
+//             hex digits (the whole line), the number is looked up (the keys are decimal), its steps are done in
+//             order, then the byte "G" is sent with serial0_send. A sync with no entry just gets "G". While the
+//             steps run the program is blocked waiting for the "G", so keys sent here are read after it.
+//   on_text   when the serial stream contains "text" for the given occurrence (default 1; non-overlapping
+//             occurrences counted over the whole stream), do the steps (no "G" is sent).
+//   stop      stop once the text has arrived (occurrence default 1) and extra_ms (default 0) have passed.
+//             Default text "HALT\n" (SYS.HALT), default extra_ms 100 when the "stop" object is absent.
+//   expect_crash  false (default): stop at the first crash, status "crash". true: crashes are recorded and the
+//             run goes on until the stop condition (BOOT's handler reboots the machine, so the program starts
+//             again). A page error still ends the run as "crash": the emulator has stopped.
+//   Steps:    {"screenshot": NAME}  taken at least 100 ms after the triggering line or text arrived; saves
+//                                   DIR/NAME.png and DIR/NAME.rgb (raw 192,000 bytes: R,G,B per pixel, row by row).
+//                                   The canvas must be 320x200 (mode 13h); anything else is a run error.
+//             {"keys": ["1E","9E"]} hex scancodes, sent exactly as given with keyboard_send_scancodes
+//                                   (give the make and break codes yourself; arrows are "E0","48",...).
+//             {"wait_ms": N}        pause.
+//
+// CRASH: BOOT's handler sends "X" and four groups of " " + 8 hex digits, then a newline (DESIGN.md section 5);
+// it may follow other text on the line ("BDFVPX 00007E05 00000008 00000046 00000000"). A page error (v86 0.4.0
+// stops with "unreachable" on a triple fault) is a crash too.
+// HANG: the stop condition has not happened within the timeout (default 20,000 ms after the emulator started).
+//
+// OUTPUT in DIR:
+//   result.json   see below
+//   serial.bin    every byte received from COM1 (v86 0.4.0 drops byte 0xFF on serial output)
+//   NAME.png, NAME.rgb  one pair per screenshot
+// stdout: a short summary: status, reason, the serial text with non-printing bytes escaped (first 2,000
+// characters), screenshots, speaker events.
+// Exit status: 0 ok, 1 crash, 2 hang, 3 error (a harness, plan or set-up problem; for example a hash mismatch,
+// a bad plan, a screenshot while the screen is not 320x200).
+//
+// result.json fields (all times are ms since the emulator was constructed, "t"):
+//   status         "ok" | "crash" | "hang" | "error"
+//   exit_code      0 | 1 | 2 | 3
+//   reason         why the run stopped, in words
+//   error          for status "error": what went wrong; else null
+//   image          path of the image; image_bytes its size before padding
+//   plan           the plan as used (defaults filled in)
+//   elapsed_ms     emulator time when the run stopped;  run_ms  wall-clock time of the whole tool run
+//   serial_text    everything received, one character per byte (latin1); serial_bytes the byte count
+//   lines          [ {t, t_first, text} ] complete lines (t of the newline, t_first of the first character)
+//   partial_line   {t_first, text} text after the last newline, or null
+//   serial_bytes_times  [ms, ...] arrival time of every byte, in the order of serial.bin
+//   syncs          [ {number, t (line complete), answered_t (G sent, null if not), steps: [ {step, t, ...} ]} ]
+//   on_text        [ {text, occurrence, t (null if it never matched), steps: [...]} ]
+//   screenshots    [ {name, t, sync, width, height, png, rgb} ]  (file names inside DIR)
+//   speaker        [ {t, event: "update"|"enable"|"disable", args} ]  args of "update" = [PIT mode, reload value]
+//   lifecycle      [ {t, event} ]  emulator-ready, emulator-started, emulator-stopped
+//   crash          first crash: {kind: "handler"|"page_error", t, line, dwords: ["00007E05", ...], values: [...]}
+//                  or {kind: "page_error", t, message}; null if none
+//   crashes        all handler crash reports (with expect_crash there can be several)
+//   page_errors    [ {t, message} ]
+//   stop           {text, occurrence, extra_ms, t_seen} (t_seen null if the text never arrived)
+//   hang           for status "hang": {last_line, last_line_t, partial_line}; else null
+//   console        browser console messages of type error/warning: [ {type, text} ]
+//
+// Environment (diagnostics): CRYSTAL_RUN_SPEAKER_ADAPTER=1 constructs v86 with disable_speaker false (the
+// default is true: the speaker events reach add_listener anyway, and no AudioContext is created).
+
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const zlib = require('zlib');
+
+const ROOT = path.resolve(__dirname, '..');
+const VENDOR = path.join(ROOT, 'vendor', 'v86@0.4.0');
+const HARNESS = path.join(__dirname, 'harness');
+const HASHES = {   // DESIGN.md section 4
+  'index.js': '1bda00bc006fc7a3e5441674f6a3ce0a34d8480f9d4619acca231343bbca3d01',
+  'binaries.js': '596e019111c0667505951b9f2b799698fde25a70bb6d444e0470c9132ebd2aff',
+};
+const FLOPPY = 1474560;
+
+class Setup extends Error {}   // a problem with the harness, the plan or the arguments: status "error", exit 3
+
+function help() {
+  const src = fs.readFileSync(__filename, 'utf8').split('\n');
+  const out = [];
+  for (const l of src.slice(1)) { if (!l.startsWith('//')) break; out.push(l.replace(/^\/\/ ?/, '')); }
+  return out.join('\n') + '\n';
+}
+
+function parseArgs(argv) {
+  const a = { image: null, plan: null, out: null, timeout: null };
+  for (let i = 0; i < argv.length; i++) {
+    const s = argv[i];
+    if (s === '-h' || s === '--help') { process.stdout.write(help()); process.exit(0); }
+    const take = () => { if (i + 1 >= argv.length) throw new Setup(s + ' needs a value'); return argv[++i]; };
+    if (s === '--plan') a.plan = take();
+    else if (s === '--out') a.out = take();
+    else if (s === '--timeout') {
+      const v = take();
+      if (!/^\d+$/.test(v) || +v < 1) throw new Setup('--timeout needs a positive integer (ms), got ' + JSON.stringify(v));
+      a.timeout = +v;
+    } else if (s.startsWith('-')) throw new Setup('unknown option ' + s + ' (see --help)');
+    else if (a.image === null) a.image = s;
+    else throw new Setup('more than one image given: ' + a.image + ' and ' + s);
+  }
+  if (a.image === null) throw new Setup('usage: tools/run IMAGE [--plan PLAN.json] [--out DIR] [--timeout MS]   (--help for the plan format)');
+  return a;
+}
+
+function checkVendor() {
+  for (const [f, want] of Object.entries(HASHES)) {
+    const p = path.join(VENDOR, 'build', f);
+    if (!fs.existsSync(p)) throw new Setup('missing ' + p + ' (run tools/fetch-v86)');
+    const got = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+    if (got !== want) throw new Setup('SHA-256 MISMATCH for ' + p + '\n  expected ' + want + '\n  actual   ' + got +
+      '\nrefusing to run (DESIGN.md section 4)');
+  }
+}
+
+function normalizeSteps(steps, where) {
+  if (!Array.isArray(steps)) throw new Setup(where + ': steps must be an array');
+  return steps.map((st, i) => {
+    const w = where + '[' + i + ']';
+    if (st === null || typeof st !== 'object' || Array.isArray(st)) throw new Setup(w + ': a step is an object');
+    const k = Object.keys(st);
+    if (k.length !== 1 || !['screenshot', 'keys', 'wait_ms'].includes(k[0]))
+      throw new Setup(w + ': a step has exactly one of "screenshot", "keys", "wait_ms"; got ' + JSON.stringify(st));
+    if ('screenshot' in st) {
+      if (typeof st.screenshot !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(st.screenshot) || st.screenshot.startsWith('.'))
+        throw new Setup(w + ': screenshot name must match [A-Za-z0-9_.-]+ and not start with ".", got ' + JSON.stringify(st.screenshot));
+      return { screenshot: st.screenshot };
+    }
+    if ('keys' in st) {
+      if (!Array.isArray(st.keys) || !st.keys.every(h => typeof h === 'string' && /^[0-9A-Fa-f]{1,2}$/.test(h)))
+        throw new Setup(w + ': keys must be an array of hex byte strings like "1E", got ' + JSON.stringify(st.keys));
+      return { keys: st.keys.map(h => h.toUpperCase().padStart(2, '0')) };
+    }
+    if (!Number.isFinite(st.wait_ms) || st.wait_ms < 0) throw new Setup(w + ': wait_ms must be a number >= 0');
+    return { wait_ms: st.wait_ms };
+  });
+}
+
+function normalizePlan(raw, timeoutArg) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Setup('plan must be a JSON object');
+  const known = ['timeout_ms', 'syncs', 'on_text', 'stop', 'expect_crash'];
+  for (const k of Object.keys(raw)) if (!known.includes(k)) throw new Setup('plan: unknown field "' + k + '" (known: ' + known.join(', ') + ')');
+  const plan = { timeout_ms: 20000, syncs: {}, on_text: [], stop: { text: 'HALT\n', occurrence: 1, extra_ms: 100 }, expect_crash: false };
+  if (raw.timeout_ms !== undefined) {
+    if (!Number.isFinite(raw.timeout_ms) || raw.timeout_ms < 1) throw new Setup('plan.timeout_ms must be a positive number');
+    plan.timeout_ms = raw.timeout_ms;
+  }
+  if (timeoutArg !== null) plan.timeout_ms = timeoutArg;
+  if (raw.expect_crash !== undefined) {
+    if (typeof raw.expect_crash !== 'boolean') throw new Setup('plan.expect_crash must be true or false');
+    plan.expect_crash = raw.expect_crash;
+  }
+  if (raw.syncs !== undefined) {
+    if (raw.syncs === null || typeof raw.syncs !== 'object' || Array.isArray(raw.syncs)) throw new Setup('plan.syncs must be an object');
+    for (const [k, v] of Object.entries(raw.syncs)) {
+      if (!/^\d+$/.test(k)) throw new Setup('plan.syncs: key ' + JSON.stringify(k) + ' is not a decimal number');
+      plan.syncs[String(parseInt(k, 10))] = normalizeSteps(v, 'plan.syncs.' + k);
+    }
+  }
+  if (raw.on_text !== undefined) {
+    if (!Array.isArray(raw.on_text)) throw new Setup('plan.on_text must be an array');
+    plan.on_text = raw.on_text.map((o, i) => {
+      const w = 'plan.on_text[' + i + ']';
+      if (o === null || typeof o !== 'object') throw new Setup(w + ' must be an object');
+      for (const k of Object.keys(o)) if (!['text', 'occurrence', 'do'].includes(k)) throw new Setup(w + ': unknown field "' + k + '"');
+      if (typeof o.text !== 'string' || o.text === '') throw new Setup(w + '.text must be a non-empty string');
+      const occ = o.occurrence === undefined ? 1 : o.occurrence;
+      if (!Number.isInteger(occ) || occ < 1) throw new Setup(w + '.occurrence must be an integer >= 1');
+      return { text: o.text, occurrence: occ, do: normalizeSteps(o.do === undefined ? [] : o.do, w + '.do') };
+    });
+  }
+  if (raw.stop !== undefined) {
+    const s = raw.stop;
+    if (s === null || typeof s !== 'object' || Array.isArray(s)) throw new Setup('plan.stop must be an object');
+    for (const k of Object.keys(s)) if (!['text', 'occurrence', 'extra_ms'].includes(k)) throw new Setup('plan.stop: unknown field "' + k + '"');
+    if (s.text !== undefined) {
+      if (typeof s.text !== 'string' || s.text === '') throw new Setup('plan.stop.text must be a non-empty string');
+      plan.stop.text = s.text;
+    }
+    if (s.occurrence !== undefined) {
+      if (!Number.isInteger(s.occurrence) || s.occurrence < 1) throw new Setup('plan.stop.occurrence must be an integer >= 1');
+      plan.stop.occurrence = s.occurrence;
+    }
+    if (s.extra_ms !== undefined) {
+      if (!Number.isFinite(s.extra_ms) || s.extra_ms < 0) throw new Setup('plan.stop.extra_ms must be a number >= 0');
+      plan.stop.extra_ms = s.extra_ms;
+    }
+  }
+  return plan;
+}
+
+// --- PNG writer (file format only: zlib + CRC-32 chunks) ---
+const CRC_TABLE = (() => { const t = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();
+function crc32(buf) { let c = -1; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; }
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+function encodePng(w, h, rgb) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; rgb.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3); }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr), pngChunk('IDAT', zlib.deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+function escapeText(s, limit) {
+  let o = '';
+  for (let i = 0; i < s.length && i < limit; i++) {
+    const n = s.charCodeAt(i);
+    o += n === 10 ? '\\n' : n === 13 ? '\\r' : n === 92 ? '\\\\' : n >= 32 && n < 127 ? s[i] : '\\x' + n.toString(16).toUpperCase().padStart(2, '0');
+  }
+  return o + (s.length > limit ? ' ... (' + (s.length - limit) + ' more bytes)' : '');
+}
+
+const MIME = { '.js': 'text/javascript', '.html': 'text/html' };
+
+let outDirEarly = null;   // once known, a set-up error is also written to result.json there
+
+async function main() {
+  const wall0 = Date.now();
+  const args = parseArgs(process.argv.slice(2));
+  if (args.out) outDirEarly = path.resolve(args.out);
+  checkVendor();
+  if (!fs.existsSync(args.image)) throw new Setup('image not found: ' + args.image);
+  const img = fs.readFileSync(args.image);
+  if (img.length === 0 || img.length > FLOPPY) throw new Setup('image is ' + img.length + ' bytes; it must be 1 to ' + FLOPPY + ' bytes');
+  const disk = Buffer.alloc(FLOPPY); img.copy(disk);
+  let rawPlan = {};
+  if (args.plan) {
+    try { rawPlan = JSON.parse(fs.readFileSync(args.plan, 'utf8')); }
+    catch (e) { throw new Setup('cannot read plan ' + args.plan + ': ' + e.message); }
+  }
+  const plan = normalizePlan(rawPlan, args.timeout);
+  const outDir = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'crystal-run-'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const speakerAdapter = process.env.CRYSTAL_RUN_SPEAKER_ADAPTER === '1';
+  const config = { plan, timeout_ms: plan.timeout_ms, speaker_adapter: speakerAdapter };
+
+  let chromium;
+  try { ({ chromium } = require('playwright')); }
+  catch (e) { throw new Setup('cannot load playwright: ' + e.message); }
+
+  const browser = await chromium.launch();
+  let rec = null, nodeErrors = [];
+  const consoleMsgs = [];
+  try {
+    const page = await browser.newPage();
+    await page.route('http://runner.local/**', route => {
+      const p = decodeURIComponent(new URL(route.request().url()).pathname);
+      const ok = (body, type) => route.fulfill({ body, contentType: type });
+      if (p === '/config.json') return ok(JSON.stringify(config), 'application/json');
+      if (p === '/disk.img') return ok(disk, 'application/octet-stream');
+      let f = null;
+      if (p === '/page.html' || p === '/page.js') f = path.join(HARNESS, p);
+      else if (p.startsWith('/vendor/v86@0.4.0/build/') && /^[A-Za-z0-9._-]+$/.test(path.basename(p))) f = path.join(VENDOR, 'build', path.basename(p));
+      if (!f || !fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
+      return ok(fs.readFileSync(f), MIME[path.extname(f)] || 'application/octet-stream');
+    });
+    page.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().startsWith('Canvas2D: Multiple readback')) consoleMsgs.push({ type: m.type(), text: m.text().slice(0, 500) }); });
+    page.on('pageerror', e => { page.evaluate(msg => window.__pageError && window.__pageError(msg), e.message).catch(() => {}); nodeErrors.push(e.message); });
+    page.on('crash', () => nodeErrors.push('the browser page crashed'));
+    await page.goto('http://runner.local/page.html');
+    try { await page.waitForFunction(() => window.R && (window.R.ready || window.R.finished), null, { timeout: 60000, polling: 50 }); }
+    catch (e) { throw new Setup('the page did not start the emulator within 60 s: ' + e.message); }
+    try { await page.waitForFunction(() => window.__done === true, null, { timeout: plan.timeout_ms + plan.stop.extra_ms + 20000, polling: 25 }); }
+    catch (e) { nodeErrors.push('the page never finished: ' + e.message); }
+    rec = await page.evaluate(() => JSON.parse(JSON.stringify(window.R)));
+  } finally {
+    await browser.close().catch(() => {});
+  }
+
+  const result = buildResult(args, plan, rec, nodeErrors, consoleMsgs, outDir, img.length, Date.now() - wall0);
+  fs.writeFileSync(path.join(outDir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+  summarize(result, outDir);
+  return result.exit_code;
+}
+
+function buildResult(args, plan, R, nodeErrors, consoleMsgs, outDir, imageBytes, runMs) {
+  const bytes = Buffer.from(R ? R.bytes : []);
+  fs.writeFileSync(path.join(outDir, 'serial.bin'), bytes);
+  const shots = [];
+  for (const s of R ? R.shots : []) {
+    const rgb = Buffer.from(s.rgb_b64, 'base64');
+    fs.writeFileSync(path.join(outDir, s.name + '.rgb'), rgb);
+    fs.writeFileSync(path.join(outDir, s.name + '.png'), encodePng(s.width, s.height, rgb));
+    shots.push({ name: s.name, t: s.t, sync: s.sync, width: s.width, height: s.height, png: s.name + '.png', rgb: s.name + '.rgb' });
+  }
+  let status = R && R.status ? R.status : 'error';
+  let error = R ? R.error : null;
+  if (!R) error = 'no result from the page: ' + nodeErrors.join('; ');
+  else if (!R.finished) { status = 'error'; error = 'the page never finished' + (nodeErrors.length ? ': ' + nodeErrors.join('; ') : ''); }
+  const code = { ok: 0, crash: 1, hang: 2, error: 3 }[status];
+  return {
+    status, exit_code: code,
+    reason: R ? (R.reason || (error ? error : null)) : error,
+    error: status === 'error' ? error : null,
+    image: path.resolve(args.image), image_bytes: imageBytes,
+    plan,
+    elapsed_ms: R ? R.t_end : null, run_ms: runMs,
+    serial_text: R ? R.text : '', serial_bytes: bytes.length,
+    lines: R ? R.lines : [],
+    partial_line: R ? R.partial : null,
+    serial_bytes_times: R ? R.times : [],
+    syncs: R ? R.syncs : [], on_text: R ? R.on_text : [],
+    screenshots: shots, speaker: R ? R.speaker : [], lifecycle: R ? R.lifecycle : [],
+    crash: R ? R.crash : null, crashes: R ? R.crashes : [], page_errors: R ? R.page_errors : [],
+    stop: R ? R.stop : null, hang: R ? R.hang : null,
+    console: consoleMsgs,
+  };
+}
+
+function summarize(r, outDir) {
+  const out = [];
+  out.push('status: ' + r.status + (r.reason ? '  (' + r.reason + ')' : ''));
+  out.push('emulator time: ' + (r.elapsed_ms === null ? '?' : r.elapsed_ms.toFixed(0)) + ' ms, run time ' + r.run_ms + ' ms, ' + r.serial_bytes + ' serial bytes');
+  out.push('serial: ' + escapeText(r.serial_text, 2000));
+  if (r.crash) out.push('crash: ' + (r.crash.kind === 'handler' ? 'handler line "' + escapeText(r.crash.line, 200) + '" dwords ' + r.crash.dwords.join(' ') + ' at ' + r.crash.t.toFixed(0) + ' ms'
+    : 'page error at ' + r.crash.t.toFixed(0) + ' ms: ' + r.crash.message));
+  if (r.crashes.length > 1) out.push('handler crash reports: ' + r.crashes.length);
+  if (r.hang) out.push('hang: last line ' + JSON.stringify(r.hang.last_line) + (r.hang.partial_line ? ', then partial "' + escapeText(r.hang.partial_line, 200) + '"' : ''));
+  if (r.syncs.length) out.push('syncs: ' + r.syncs.map(s => s.number + '@' + s.t.toFixed(0) + 'ms' + (s.answered_t === null ? '(unanswered)' : '')).join(', '));
+  if (r.screenshots.length) out.push('screenshots: ' + r.screenshots.map(s => path.join(outDir, s.png) + ' (' + s.t.toFixed(0) + ' ms)').join(', '));
+  if (r.speaker.length) out.push('speaker events:\n' + r.speaker.map(e => '  ' + e.t.toFixed(1) + ' ms ' + e.event + (e.args === null ? '' : ' ' + JSON.stringify(e.args))).join('\n'));
+  if (r.console.length) out.push('console: ' + r.console.map(c => c.type + ': ' + c.text).join(' | '));
+  out.push('result: ' + path.join(outDir, 'result.json'));
+  process.stdout.write(out.join('\n') + '\n');
+}
+
+main().then(code => process.exit(code), e => {
+  const msg = e instanceof Setup ? e.message : (e && e.stack) || String(e);
+  process.stderr.write('tools/run: ERROR: ' + msg + '\n');
+  if (outDirEarly) {
+    try {
+      fs.mkdirSync(outDirEarly, { recursive: true });
+      fs.writeFileSync(path.join(outDirEarly, 'result.json'), JSON.stringify({ status: 'error', exit_code: 3, reason: msg, error: msg }, null, 2) + '\n');
+    } catch (_) { /* nothing more to do */ }
+  }
+  process.exit(3);
+});

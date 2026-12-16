@@ -48,3 +48,15 @@ truncate -s 384 out/sin.img
 hex "0000000000000000FFFF0000009ACF00FFFF00000092CF001700807D0000""0000""00000000""00040000""00000100" >> out/sin.img
 sector out/sin.img
 sha256sum out/pace.img out/sin.img
+
+# sync: 16-bit real mode. Mode 13h; DAC 1 = (10,20,30), DAC 2 = (63,1,33); fill A000:0000 (64,000 bytes) with colour 1;
+# send "S 00000001\n"; wait for a COM1 byte (poll 0x3FD bit 0, read 0x3F8) and echo it + newline; the same with colour 2
+# and "S 00000002\n"; send "HALT\n"; cli, hlt, jump back. Expected canvas colours (v << 2) | (v & 1) * 3:
+# colour 1 = (40, 80, 120), colour 2 = (255, 7, 135). Needs a runner that answers each S line with 'G'.
+hex "FA31C08ED88ED0BC007CFCB81300CD10BAC803B001EE42B00AEEB014EEB01EEE4AB002EE42B03FEEB001EEB021EEB001E82100BE7E7CE82800E83100B002E81300BE8A7CE81A00E82300BE967CE81100FAF4EBFDBB00A08EC331FFB900FAF3AAC3AC84C07406BAF803EEEBF5C3BAFD03ECA80174FBBAF803ECEEB00AEEC3532030303030303030310A00532030303030303030320A0048414C540A00" > out/sync.img
+sector out/sync.img
+
+# spk: 16-bit real mode. PIT channel 2: port 0x43 = 0xB6, divisor 1356 (0x054C) as 4C 05 to port 0x42; port 0x61 |= 3
+# (speaker on); send "S 00000001\n"; wait for a byte; port 0x61 &= 0xFC (speaker off); send "HALT\n"; cli, hlt, jump back.
+hex "FA31C08ED88ED0BC007CB0B6E643B04CE642B005E642E4610C03E661BE4E7CE81300E81C00E46124FCE661BE5A7CE80400FAF4EBFDAC84C07406BAF803EEEBF5C3BAFD03ECA80174FBBAF803ECC3532030303030303030310A0048414C540A00" > out/spk.img
+sector out/spk.img

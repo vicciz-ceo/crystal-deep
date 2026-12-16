@@ -2,3 +2,4 @@ probes/out/
 probes/harness/npm/
 __pycache__/
 *.pyc
+vendor/
