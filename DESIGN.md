@@ -284,7 +284,7 @@ All drawing goes to BACKBUF, never straight to the screen; only PRESENT.COPY and
 - 9 IDPAL: program the 256 DAC entries so that every palette index shows as a different colour: port 0x3C8 = 0, then for i = 0–255: i & 63, i >> 6 and 0 to port 0x3C9. A screenshot then gives the exact palette index of every pixel: index = (R >> 2) + 64 × (G >> 2).
 - any other op: send `OP? `, HEX32(op) and a newline, then SYS.HALT.
 
-TESTRUN keeps its own state (the command pointer, the saved ESP) in its scratch block at 0x5800, since a called module may change every register. Its stack depth is the same at every CALL, so every `C!` line of a run shows the same saved ESP plus the fault (the test checks this). COPY and FILL are only used with a count of 1 or more. Its `T` follows BOOT's `P` on the same line (`BDFVPT`).
+TESTRUN keeps its own state (the command pointer, the saved ESP) in its scratch block at 0x5800, since a called module may change every register. Its stack depth is the same at every CALL, so every `C!` line of a run shows the same saved ESP plus the fault (the test checks this). COPY and FILL are only used with a count of 1 or more. It may capture ESP, EFLAGS and the tag word right after the call, restore ESP, `cld` and `fninit` first, and send the `C!` line from the captured values afterwards: the serial output is the same. Its `T` follows BOOT's `P` on the same line (`BDFVPT`).
 
 **PRESENT**:
 - COPY: copy 16,000 dwords from 0x20000 to 0xA0000.
@@ -390,7 +390,7 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 **SOUND**: BEEP(EAX = divisor, EBX = frames): port 0x43 = 0xB6; divisor low byte, then high byte, to port 0x42; port 0x61 = (port 0x61) | 3; SOUND_LEFT = EBX. TICK: if SOUND_LEFT > 0: SOUND_LEFT −= 1, and if it is now 0: port 0x61 = (port 0x61) & 0xFC. SOUND_LEFT is a small count (0–255); larger values never occur.
 
 **MAIN**: first set 0x1004–0x109B and 0x1100–0x11FF to zero (all globals except FONT_PTR and BOOT_DRIVE; memory is not guaranteed to be zero after a reboot) and switch the speaker off (port 0x61 = (port 0x61) & 0xFC). Then PALETTE, MATH, SHADE, the seven texture modules, PRESENT.PACE_INIT, LEVEL_INIT, CAMERA; STATE = 0. Then loop forever:
-- remember STATE; INPUT
+- remember STATE; INPUT. Exactly one of the three blocks below runs in each frame: the one for the remembered STATE (a block that changes STATE does not start another block in the same frame).
 - STATE 0 (title): ANGLE += 1 (slowly turning camera); CAMERA; RENDER_FRAME; HUD_TITLE. If KEYS_HIT[Enter]: LEVEL_INIT; CAMERA; STATE = 1.
 - STATE 1 (playing): MOVE; RENDER_FRAME; MINIMAP; HUD_PLAY.
 - STATE 2 (escaped): RENDER_FRAME; HUD_ESCAPED. If KEYS_HIT[Enter]: LEVEL_INIT; STATE = 0 (so the title screen shows a fresh maze).
@@ -453,7 +453,7 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 - Platform facts from the card checker: int 13h refuses reads that cross 64 KB (BOOT's reads do not); 24-bit `lgdt` base in 16-bit code; port 0x61 does not read back bits 0 and 1; a pending IRQ is delivered as soon as IF = 1, so interrupts stay off; the PIC master mask after boot is 0xB8.
 - ESP and EBP (section 6): only BOOT sets ESP; any module reads it with `8B F4`; TESTRUN alone restores it (`8B 25 <addr32>`) and calls through an address stored in memory (`8B 2D <addr32> FF D5`). Both forms are on the reference card and checked.
 - Unspecified results, which tests do not compare: TXT_PTR after TEXT; DRAW_X, DRAW_Y, DRAW_COLOR, DRAW_SCALE and TXT_PTR after the HUD modules; COL after RENDER_FRAME; DRAW_X, DRAW_Y, DRAW_COLOR, RECT_W and RECT_H after MINIMAP; PACE_LAST; the dword at 0x9F000 after BOOT.
-- Clarified: every byte INPUT reads uses one of its 64 turns, 0xE0 included; SOUND_LEFT is a small count (0–255); TESTRUN's stack depth is the same at every CALL; COPY and FILL are used only with a count of 1 or more; the maze lives in `tests/level/game.txt`.
+- Clarified: TESTRUN may recover (ESP, `cld`, `fninit`) before it sends the `C!` line, from values captured after the call; MAIN runs exactly one state block per frame, chosen by the STATE the frame started with; every byte INPUT reads uses one of its 64 turns, 0xE0 included; SOUND_LEFT is a small count (0–255); TESTRUN's stack depth is the same at every CALL; COPY and FILL are used only with a count of 1 or more; the maze lives in `tests/level/game.txt`.
 - Testing: the run limit is 30 s plus the SYNC pauses, and 5 s without output (paused during a SYNC's steps); a preflight failure deletes the dependency's pass record. TESTRUN's test calls four routines that each break exactly one rule, then one that breaks all three, twice.
 - The working guide `cards/HOW-TO-WORK.md` and the coding sheets (`sheets/<ID>.md`) are added to section 11.
 - Known risks: the sealed gate's darkness at full fog; the maze's limits.
