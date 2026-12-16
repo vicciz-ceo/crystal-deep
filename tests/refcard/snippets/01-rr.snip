@@ -1,0 +1,402 @@
+# Register-to-register forms (section 2.1). Expected values are predicted from the meaning of each instruction
+# (mov dst,src ...), not from the bytes. Default init: EAX=11111111 EBX=22222222 ECX=33333333 EDX=44444444
+# ESI=55555555 EDI=66666666, EFLAGS=2. Registers/flags not named in 'expect' must be unchanged.
+
+snippet mov-diag
+ids R-MOV-RR R-RR-TABLE
+hex 8B C0 8B C9 8B D2 8B DB 8B F6 8B FF C3
+end
+
+# mov dst, src : the ten matchings of K6 (every ordered pair of EAX ECX EDX EBX ESI EDI once)
+snippet mov-m0a
+ids R-MOV-RR R-RR-TABLE
+hex 8B C7 8B CE 8B D3 C3
+expect EAX=66666666 ECX=55555555 EDX=22222222
+end
+snippet mov-m0b
+ids R-MOV-RR R-RR-TABLE
+hex 8B F8 8B F1 8B DA C3
+expect EDI=11111111 ESI=33333333 EBX=44444444
+end
+snippet mov-m1a
+ids R-MOV-RR R-RR-TABLE
+hex 8B CF 8B D0 8B DE C3
+expect ECX=66666666 EDX=11111111 EBX=55555555
+end
+snippet mov-m1b
+ids R-MOV-RR R-RR-TABLE
+hex 8B F9 8B C2 8B F3 C3
+expect EDI=33333333 EAX=44444444 ESI=22222222
+end
+snippet mov-m2a
+ids R-MOV-RR R-RR-TABLE
+hex 8B D7 8B D9 8B F0 C3
+expect EDX=66666666 EBX=33333333 ESI=11111111
+end
+snippet mov-m2b
+ids R-MOV-RR R-RR-TABLE
+hex 8B FA 8B CB 8B C6 C3
+expect EDI=44444444 ECX=22222222 EAX=55555555
+end
+snippet mov-m3a
+ids R-MOV-RR R-RR-TABLE
+hex 8B DF 8B F2 8B C1 C3
+expect EBX=66666666 ESI=44444444 EAX=33333333
+end
+snippet mov-m3b
+ids R-MOV-RR R-RR-TABLE
+hex 8B FB 8B D6 8B C8 C3
+expect EDI=22222222 EDX=55555555 ECX=11111111
+end
+snippet mov-m4a
+ids R-MOV-RR R-RR-TABLE
+hex 8B F7 8B C3 8B CA C3
+expect ESI=66666666 EAX=22222222 ECX=44444444
+end
+snippet mov-m4b
+ids R-MOV-RR R-RR-TABLE
+hex 8B FE 8B D8 8B D1 C3
+expect EDI=55555555 EBX=11111111 EDX=33333333
+end
+
+# ESP and EBP rows and columns (esi = esp saved and restored; ebp = the snippet's own address)
+snippet mov-esp-1
+ids R-MOV-RR R-RR-TABLE
+hex 8B F4 8B E0 8B CC 8B E6 C3
+expect ESI=9EFFC ECX=11111111
+end
+snippet mov-esp-2
+ids R-MOV-RR R-RR-TABLE
+hex 8B F4 8B E1 8B D4 8B E6 C3
+expect ESI=9EFFC EDX=33333333
+end
+snippet mov-esp-3
+ids R-MOV-RR R-RR-TABLE
+hex 8B F4 8B E2 8B DC 8B E6 C3
+expect ESI=9EFFC EBX=44444444
+end
+snippet mov-esp-4
+ids R-MOV-RR R-RR-TABLE
+hex 8B F4 8B E3 8B FC 8B E6 C3
+expect ESI=9EFFC EDI=22222222
+end
+snippet mov-esp-5
+ids R-MOV-RR R-RR-TABLE
+hex 8B F4 8B E7 8B C4 8B E6 C3
+expect ESI=9EFFC EAX=66666666
+end
+snippet mov-esp-6
+ids R-MOV-RR R-RR-TABLE
+hex 8B F4 8B E5 8B C4 8B E6 C3
+expect ESI=9EFFC EAX=@CODE
+end
+snippet mov-esp-7
+ids R-MOV-RR R-RR-TABLE
+hex 8B C4 8B E4 C3
+expect EAX=9EFFC
+end
+snippet mov-ebp-1
+ids R-MOV-RR R-RR-TABLE
+hex 8B E9 8B C5 C3
+expect EAX=33333333
+end
+snippet mov-ebp-2
+ids R-MOV-RR R-RR-TABLE
+hex 8B EA 8B CD C3
+expect ECX=44444444
+end
+snippet mov-ebp-3
+ids R-MOV-RR R-RR-TABLE
+hex 8B EB 8B D5 C3
+expect EDX=22222222
+end
+snippet mov-ebp-4
+ids R-MOV-RR R-RR-TABLE
+hex 8B EE 8B DD C3
+expect EBX=55555555
+end
+snippet mov-ebp-5
+ids R-MOV-RR R-RR-TABLE
+hex 8B EF 8B F5 C3
+expect ESI=66666666
+end
+snippet mov-ebp-6
+ids R-MOV-RR R-RR-TABLE
+hex 8B E8 8B FD C3
+expect EDI=11111111
+end
+snippet mov-ebp-7
+ids R-MOV-RR R-RR-TABLE
+hex 8B ED 8B EC 8B C5 C3
+expect EAX=9EFFC
+end
+
+# the other nine opcodes: two matchings each. Init ARI: EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+snippet add-m0a
+ids R-ADD-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+hex 03 C7 03 CE 03 D3 C3
+expect EAX=100 ECX=12 EDX=27 FL=*
+end
+snippet add-m1b
+ids R-ADD-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+hex 03 F9 03 C2 03 F3 C3
+expect EDI=F3 EAX=17 ESI=2F FL=*
+end
+snippet sub-m1a
+ids R-SUB-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+hex 2B CF 2B D0 2B DE C3
+expect ECX=FFFFFF13 EDX=FFFFFFF7 EBX=11 FL=*
+end
+snippet sub-m2b
+ids R-SUB-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+hex 2B FA 2B CB 2B C6 C3
+expect EDI=E9 ECX=FFFFFFE3 EAX=1 FL=*
+end
+# bitwise: init BIT: EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+snippet and-m2a
+ids R-AND-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+hex 23 D7 23 D9 23 F0 C3
+expect EDX=33330000 EBX=00550055 ESI=00000F0F FL=*
+end
+snippet and-m3b
+ids R-AND-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+hex 23 FB 23 D6 23 C8 C3
+expect EDI=55550000 EDX=00003333 ECX=000F000F FL=*
+end
+snippet or-m3a
+ids R-OR-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+hex 0B DF 0B F2 0B C1 C3
+expect EBX=FFFF5555 ESI=3333FFFF EAX=0FFF0FFF FL=*
+end
+snippet or-m4b
+ids R-OR-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+hex 0B FE 0B D8 0B D1 C3
+expect EDI=FFFFFFFF EBX=5F5F5F5F EDX=33FF33FF FL=*
+end
+snippet xor-m4a
+ids R-XOR-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+hex 33 F7 33 C3 33 CA C3
+expect ESI=FFFFFFFF EAX=5A5A5A5A ECX=33CC33CC FL=*
+end
+snippet xor-m0b
+ids R-XOR-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555 ESI=0000FFFF EDI=FFFF0000
+hex 33 F8 33 F1 33 DA C3
+expect EDI=F0F00F0F ESI=00FFFF00 EBX=66666666 FL=*
+end
+# adc / sbb with the carry flag set at the start (flags=3): only the first one sees CF=1
+snippet adc-m0b
+ids R-ADC-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+flags 0003
+hex 13 F8 13 F1 13 DA C3
+expect EDI=101 ESI=12 EBX=27 FL=*
+end
+snippet adc-m2a
+ids R-ADC-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+flags 0003
+hex 13 D7 13 D9 13 F0 C3
+expect EDX=F8 EBX=23 ESI=1F FL=*
+end
+snippet sbb-m1b
+ids R-SBB-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+flags 0003
+hex 1B F9 1B C2 1B F3 C3
+expect EDI=EC EAX=9 ESI=FFFFFFEF FL=*
+end
+snippet sbb-m3a
+ids R-SBB-RR R-RR-TABLE
+init EAX=10 EBX=20 ECX=3 EDX=7 ESI=F EDI=F0
+flags 0003
+hex 1B DF 1B F2 1B C1 C3
+expect EBX=FFFFFF2F ESI=7 EAX=D FL=*
+end
+# adc/sbb carry-in cases proper (CF set / clear in the same registers)
+snippet adc-cf0
+ids R-ADC-RR
+init ECX=5 EDX=7
+hex 13 CA C3
+expect ECX=C FL=*
+end
+snippet adc-cf1
+ids R-ADC-RR
+init ECX=5 EDX=7
+flags 0003
+hex 13 CA C3
+expect ECX=D FL=*
+end
+snippet sbb-cf0
+ids R-SBB-RR
+init ECX=9 EDX=7
+hex 1B CA C3
+expect ECX=2 FL=*
+end
+snippet sbb-cf1
+ids R-SBB-RR
+init ECX=9 EDX=7
+flags 0003
+hex 1B CA C3
+expect ECX=1 FL=*
+end
+# cmp / test: only the flags change (full six-flag prediction)
+snippet cmp-ecx-edx
+ids R-CMP-RR R-RR-TABLE
+init ECX=3 EDX=7
+hex 3B CA C3
+expect FL=0095/08D5
+end
+snippet cmp-edx-ecx
+ids R-CMP-RR R-RR-TABLE
+init ECX=3 EDX=7
+hex 3B D1 C3
+expect FL=0000/08D5
+end
+snippet cmp-esi-edi-equal
+ids R-CMP-RR R-RR-TABLE
+init ESI=77 EDI=77
+hex 3B F7 C3
+expect FL=0044/08D5
+end
+snippet cmp-eax-ebx
+ids R-CMP-RR R-RR-TABLE
+init EAX=80000000 EBX=1
+hex 3B C3 C3
+expect FL=0814/08D5
+end
+snippet cmp-ebx-eax
+ids R-CMP-RR R-RR-TABLE
+init EAX=80000000 EBX=1
+hex 3B D8 C3
+expect FL=0881/08D5
+end
+snippet test-esi-edi
+ids R-TEST-RR R-RR-TABLE
+init ESI=0000FFFF EDI=FFFF0000
+hex 85 F7 C3
+expect FL=0044/08D5
+end
+snippet test-eax-ecx
+ids R-TEST-RR R-RR-TABLE
+init EAX=0F0F0F0F ECX=00FF00FF
+hex 85 C1 C3
+expect FL=0004/08D5
+end
+snippet test-edx-ebx
+ids R-TEST-RR R-RR-TABLE
+init EDX=80000000 EBX=F0000000
+hex 85 D3 C3
+expect FL=0084/08D5
+end
+snippet test-ebx-ecx
+ids R-TEST-RR R-RR-TABLE
+init EBX=55555555 ECX=AAAAAAAA
+hex 85 D9 C3
+expect FL=0044/08D5
+end
+
+# byte registers: mov r8,r8 over the six off-diagonal matchings
+snippet mov8-diag
+ids R-MOV8-RR
+hex 8A C0 8A C9 8A D2 8A DB C3
+end
+snippet mov8-m1a
+ids R-MOV8-RR
+hex 8A C1 8A D3 C3
+expect EAX=11111133 EDX=44444422
+end
+snippet mov8-m1b
+ids R-MOV8-RR
+hex 8A C8 8A DA C3
+expect ECX=33333311 EBX=22222244
+end
+snippet mov8-m2a
+ids R-MOV8-RR
+hex 8A C2 8A CB C3
+expect EAX=11111144 ECX=33333322
+end
+snippet mov8-m2b
+ids R-MOV8-RR
+hex 8A D0 8A D9 C3
+expect EDX=44444411 EBX=22222233
+end
+snippet mov8-m3a
+ids R-MOV8-RR
+hex 8A C3 8A CA C3
+expect EAX=11111122 ECX=33333344
+end
+snippet mov8-m3b
+ids R-MOV8-RR
+hex 8A D8 8A D1 C3
+expect EBX=22222211 EDX=44444433
+end
+snippet add8
+ids R-ADD8-RR
+init EAX=10 EBX=20 ECX=3 EDX=7
+hex 02 C1 02 D3 C3
+expect EAX=13 EDX=27 FL=*
+end
+snippet sub8
+ids R-SUB8-RR
+init EAX=10 EBX=20 ECX=3 EDX=7
+hex 2A C2 2A CB C3
+expect EAX=9 ECX=E3 FL=*
+end
+snippet and8
+ids R-AND8-RR
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555
+hex 22 C3 22 CA C3
+expect EAX=0F0F0F05 ECX=00FF0033 FL=*
+end
+snippet or8
+ids R-OR8-RR
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555
+hex 0A D0 0A D9 C3
+expect EDX=3333333F EBX=555555FF FL=*
+end
+snippet xor8
+ids R-XOR8-RR
+init EAX=0F0F0F0F ECX=00FF00FF EDX=33333333 EBX=55555555
+hex 32 D8 32 D1 C3
+expect EBX=5555555A EDX=333333CC FL=*
+end
+snippet cmp8-al-cl
+ids R-CMP8-RR
+init EAX=10 ECX=3
+hex 3A C1 C3
+expect FL=0010/08D5
+end
+snippet cmp8-cl-al
+ids R-CMP8-RR
+init EAX=10 ECX=3
+hex 3A C8 C3
+expect FL=0085/08D5
+end
+snippet test8-al-cl
+ids R-TEST8-RR
+init EAX=F0 ECX=0F EDX=FF EBX=0
+hex 84 C1 C3
+expect FL=0044/08D5
+end
+snippet test8-al-dl
+ids R-TEST8-RR
+init EAX=F0 ECX=0F EDX=FF EBX=0
+hex 84 C2 C3
+expect FL=0084/08D5
+end
+snippet test8-bl-dl
+ids R-TEST8-RR
+init EAX=F0 ECX=0F EDX=FF EBX=0
+hex 84 DA C3
+expect FL=0044/08D5
+end

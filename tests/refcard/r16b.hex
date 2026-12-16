@@ -1,0 +1,53 @@
+# Second real-mode routine at 0x8B10 (r16.hex jumps here with EA 10 8B 00 00). It runs the card's own real-mode examples
+# byte for byte and stores the results at 0x7100.. (dumped by snippet r16b-results). DS=ES=SS=0, SP saved in [0x5F0] by r16.hex.
+# --- R16-MOV-IMM16, R16-STORE-WORD
+BC 00 7C                                    # mov sp,0x7C00
+89 26 00 71                                 # mov [0x7100],sp
+8B 26 F0 05                                 # mov sp,[0x5F0]   (restore)
+B8 11 02  A3 02 71                          # mov ax,0x0211 ; [7102]=ax
+BA F8 03  89 16 04 71                       # mov dx,0x3F8  ; [7104]=dx
+B0 42  A2 06 71                             # mov al,0x42   ; [7106]=al
+# --- R16-MOV-IMM8, R16-XOR
+33 C0  33 C9  33 D2                         # xor ax,ax ; xor cx,cx ; xor dx,dx
+B4 02  B5 00  B6 01                         # mov ah,2 ; mov ch,0 ; mov dh,1
+A3 08 71  89 16 0A 71                       # [7108]=ax (0200) ; [710A]=dx (0100)
+# --- R16-INT, R16-JCC: int 0x13 reset (carry clear), jnc +4 skips the mov cx,0x9999 and the nop
+B9 11 11  33 C0  33 D2  CD 13  73 04  B9 99 99  90
+89 0E 0C 71                                 # [710C]=cx (1111 when the jump was taken)
+# --- R16-STORE-AX, R16-LOAD-WORD
+B8 34 12  A3 00 10                          # [1000]=ax
+33 C0  8B 06 00 10  A3 0E 71                # ax=[1000] ; [710E]=ax
+# --- R16-STORE-WORD (bp), R16-LOAD-AX
+BD 78 56  89 2E 00 10                       # [1000]=bp
+33 C0  A1 00 10  A3 10 71                   # ax=[1000] ; [7110]=ax
+# --- R16-STORE-AL, R16-LOAD-BYTE
+B0 5A  A2 9C 10                             # [109C]=al
+33 C0  8A 06 9C 10  A2 12 71                # al=[109C] ; [7112]=al
+# --- R16-STORE-BYTE, R16-LOAD-AL
+B2 6B  88 16 9C 10                          # [109C]=dl
+33 C0  A0 9C 10  A2 13 71                   # al=[109C] ; [7113]=al
+# --- R16-STORE-SEG (es), SEG-LOAD es
+B8 50 00  8E C0  8C 06 02 10                # es=0x50 ; [1002]=es
+33 C0  8E C0  A1 02 10  A3 14 71            # es=0 ; ax=[1002] ; [7114]=ax
+# --- R16-OR-AX-IMM16, R16-OR-AX-IMM8
+33 C0  0D 01 00  A3 16 71                   # or ax,1 (imm16)
+33 C0  83 C8 01  A3 18 71                   # or ax,1 (imm8)
+# --- R16-SEG-LOAD fs, gs ; R16-STORE-SEG fs, gs
+B8 77 00  8E E0  8E E8                      # mov fs,ax ; mov gs,ax
+8C 26 1A 71  8C 2E 1C 71                    # [711A]=fs ; [711C]=gs
+33 C0  8E E0  8E E8                         # fs=gs=0
+# --- R16-LGDT: load the GDT register from the six bytes at 0x7C78, read it back with sgdt (hand-typed probe, not on the card)
+0F 01 16 78 7C
+0F 01 06 20 71                              # sgdt [0x7120]
+# --- R16-LIDT: from 0x7C7E, read back with sidt, restore the original IDTR (image at 0x81D0), read it back
+0F 01 1E 7E 7C
+0F 01 0E 28 71                              # sidt [0x7128]
+0F 01 1E D0 81
+0F 01 0E 30 71                              # sidt [0x7130]
+# --- R16-SAME: E4 / E6 (byte port I/O with an imm8 port) on the PIC mask port 0x21: read, write A5, read back, restore, read again
+E4 21  A2 40 71
+B0 A5  E6 21
+33 C0  E4 21  A2 41 71
+A0 40 71  E6 21
+E4 21  A2 42 71
+C3

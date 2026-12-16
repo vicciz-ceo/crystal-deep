@@ -1,0 +1,230 @@
+# Absolute-address forms (section 2.3). Memory pattern: the dword at address a is D0000000+a (before every snippet);
+# 0x1100-0x11FF hold bytes = their own low address byte. P(a), B(a), W(a), SB(a), SW(a) read that pattern.
+
+snippet abs-load-eax
+ids R-ABS-LOAD-EAX
+hex A1 20 10 00 00 C3
+expect EAX=D0001020
+end
+snippet abs-store-eax
+ids R-ABS-STORE-EAX
+hex A3 08 10 00 00 C3
+watch 1008 1
+expect [1008]=11111111
+end
+snippet abs-load-al
+ids R-ABS-LOAD-AL
+hex A0 9C 10 00 00 C3
+expect EAX=1111119C
+end
+snippet abs-store-al
+ids R-ABS-STORE-AL
+hex A2 9C 10 00 00 C3
+watch 109C 1
+expect [109C]=D0001011
+end
+snippet abs-load-allregs
+ids R-ABS-LOAD R-ABS-REGS
+hex 8B 05 00 10 00 00 8B 0D 04 10 00 00 8B 15 08 10 00 00 8B 1D 0C 10 00 00 8B 35 10 10 00 00 8B 3D 14 10 00 00 C3
+expect EAX=$P(0x1000) ECX=$P(0x1004) EDX=$P(0x1008) EBX=$P(0x100C) ESI=$P(0x1010) EDI=$P(0x1014)
+end
+snippet abs-store-allregs
+ids R-ABS-STORE R-ABS-REGS
+hex 89 05 00 59 00 00 89 0D 04 59 00 00 89 15 08 59 00 00 89 1D 0C 59 00 00 89 35 10 59 00 00 89 3D 14 59 00 00 C3
+watch 5900 6
+expect [5900]=11111111 [5904]=33333333 [5908]=44444444 [590C]=22222222 [5910]=55555555 [5914]=66666666
+end
+snippet abs-load-b
+ids R-ABS-LOAD-B R-ABS-REGS
+hex 8A 05 20 10 00 00 8A 0D 24 10 00 00 8A 15 28 10 00 00 8A 1D 2C 10 00 00 C3
+expect EAX=11111120 ECX=33333324 EDX=44444428 EBX=2222222C
+end
+snippet abs-store-b
+ids R-ABS-STORE-B R-ABS-REGS
+hex 88 05 00 59 00 00 88 0D 01 59 00 00 88 15 02 59 00 00 88 1D 03 59 00 00 C3
+watch 5900 1
+expect [5900]=22443311
+end
+snippet abs-movzx-b
+ids R-ABS-MOVZX-B R-ABS-REGS
+hex 0F B6 05 01 11 00 00 0F B6 0D 11 11 00 00 0F B6 15 1E 11 00 00 0F B6 1D 1F 11 00 00 0F B6 35 20 11 00 00 0F B6 3D 32 11 00 00 C3
+expect EAX=1 ECX=11 EDX=1E EBX=1F ESI=20 EDI=32
+end
+snippet abs-movzx-w
+ids R-ABS-MOVZX-W R-ABS-REGS
+hex 0F B7 05 20 10 00 00 0F B7 0D 24 10 00 00 0F B7 15 28 10 00 00 0F B7 1D 2C 10 00 00 0F B7 35 30 10 00 00 0F B7 3D 34 10 00 00 C3
+expect EAX=1020 ECX=1024 EDX=1028 EBX=102C ESI=1030 EDI=1034
+end
+snippet abs-movsx-b
+ids R-ABS-MOVSX-B R-ABS-REGS
+hex 0F BE 05 91 11 00 00 0F BE 0D 11 11 00 00 0F BE 15 93 11 00 00 0F BE 1D 13 11 00 00 0F BE 35 95 11 00 00 0F BE 3D 15 11 00 00 C3
+expect EAX=FFFFFF91 ECX=00000011 EDX=FFFFFF93 EBX=00000013 ESI=FFFFFF95 EDI=00000015
+end
+snippet abs-movsx-w
+ids R-ABS-MOVSX-W R-ABS-REGS
+hex 0F BF 05 90 11 00 00 0F BF 0D 20 10 00 00 0F BF 15 92 11 00 00 0F BF 1D 24 10 00 00 0F BF 35 94 11 00 00 0F BF 3D 28 10 00 00 C3
+expect EAX=FFFF9190 ECX=00001020 EDX=FFFF9392 EBX=00001024 ESI=FFFF9594 EDI=00001028
+end
+snippet abs-mov-imm32
+ids R-ABS-MOV-IMM32
+hex C7 05 08 10 00 00 01 00 00 00 C7 05 0C 10 00 00 78 56 34 12 C3
+watch 1008 2
+expect [1008]=1 [100C]=12345678
+end
+snippet abs-mov-imm8
+ids R-ABS-MOV-IMM8
+hex C6 05 1C 11 00 00 00 C3
+watch 111C 1
+expect [111C]=1F1E1D00
+end
+snippet abs-alu-imm8-all
+ids R-ABS-ALU-IMM8
+hex 83 05 20 10 00 00 01 83 0D 24 10 00 00 0F 83 15 28 10 00 00 01 83 1D 2C 10 00 00 01 83 25 30 10 00 00 3C 83 2D 34 10 00 00 05 83 35 38 10 00 00 0F 83 3D 3C 10 00 00 20 C3
+watch 1020 8
+expect [1020]=D0001021 [1024]=D000102F [1028]=D0001029 [102C]=D000102B [1030]=30 [1034]=D000102F [1038]=D0001037 [103C]=D000103C FL=0080/08D5
+end
+snippet abs-cmp-imm8
+ids R-ABS-ALU-IMM8
+hex 83 3D 08 10 00 00 02 C3
+expect FL=0084/08D5
+end
+snippet abs-add-frame
+ids R-ABS-ALU-IMM8
+hex 83 05 04 10 00 00 01 C3
+watch 1004 1
+expect [1004]=D0001005 FL=*
+end
+snippet abs-imm8-signext
+ids R-ABS-ALU-IMM8 R-ABS-ALU-IMM32 R-WARN-IMM8
+hex 83 25 20 10 00 00 FF 81 25 24 10 00 00 FF 00 00 00 83 05 28 10 00 00 FF C3
+watch 1020 3
+expect [1020]=D0001020 [1024]=24 [1028]=D0001027 FL=*
+end
+snippet abs-alu-imm32-all
+ids R-ABS-ALU-IMM32
+hex 81 05 20 10 00 00 00 00 01 00 81 0D 24 10 00 00 00 00 FF 00 81 15 28 10 00 00 00 01 00 00 81 1D 2C 10 00 00 00 01 00 00 81 25 30 10 00 00 F0 F0 00 00 81 2D 34 10 00 00 00 10 00 00 81 35 38 10 00 00 FF FF FF FF 81 3D 3C 10 00 00 3C 10 00 D0 C3
+watch 1020 8
+expect [1020]=D0011020 [1024]=D0FF1024 [1028]=D0001128 [102C]=D0000F2C [1030]=00001030 [1034]=D0000034 [1038]=2FFFEFC7 [103C]=D000103C FL=0044/08D5
+end
+snippet abs-cmp-imm32-col
+ids R-ABS-ALU-IMM32
+hex 81 3D 40 10 00 00 40 01 00 00 C3
+expect FL=0084/08D5
+end
+snippet abs-alu-imm8-b-all
+ids R-ABS-ALU-IMM8-B
+hex 80 05 20 11 00 00 01 80 0D 24 11 00 00 0F 80 15 28 11 00 00 01 80 1D 2C 11 00 00 01 80 25 30 11 00 00 0F 80 2D 34 11 00 00 05 80 35 38 11 00 00 FF 80 3D 3C 11 00 00 3C C3
+watch 1120 8
+expect [1120]=23222121 [1124]=2726252F [1128]=2B2A2929 [112C]=2F2E2D2B [1130]=33323100 [1134]=3736352F [1138]=3B3A39C7 [113C]=3F3E3D3C FL=0044/08D5
+end
+snippet abs-cmp-b-keyshit
+ids R-ABS-ALU-IMM8-B
+hex 80 3D 9C 11 00 00 00 C3
+expect FL=0084/08D5
+end
+snippet abs-inc
+ids R-ABS-INC
+flags 0003
+hex FF 05 04 10 00 00 C3
+watch 1004 1
+expect [1004]=D0001005 FL=0001/0001
+end
+snippet abs-dec
+ids R-ABS-DEC
+flags 0003
+hex FF 0D 1C 10 00 00 C3
+watch 101C 1
+expect [101C]=D000101B FL=0001/0001
+end
+snippet abs-alu-load-1
+ids R-ABS-ALU-LOAD R-ABS-REGS
+init EAX=1 ECX=D0001024 EDX=FFFF0000 EBX=0000FFFF ESI=0F0F0F0F EDI=D000103C
+hex 03 05 20 10 00 00 2B 0D 24 10 00 00 23 15 28 10 00 00 0B 1D 2C 10 00 00 33 35 30 10 00 00 3B 3D 3C 10 00 00 C3
+expect EAX=D0001021 ECX=0 EDX=D0000000 EBX=D000FFFF ESI=DF0F1F3F FL=0044/08D5
+end
+snippet abs-alu-load-adc-sbb
+ids R-ABS-ALU-LOAD
+init EAX=1 ECX=D0001030
+hex 13 05 20 10 00 00 1B 0D 24 10 00 00 C3
+expect EAX=D0001021 ECX=C FL=*
+end
+snippet abs-alu-load-adc-cf1
+ids R-ABS-ALU-LOAD
+init EAX=1
+flags 0003
+hex 13 05 20 10 00 00 C3
+expect EAX=D0001022 FL=*
+end
+snippet abs-alu-load-cmp
+ids R-ABS-ALU-LOAD
+hex 3B 0D 08 10 00 00 C3
+expect FL=0015/08D5
+end
+snippet abs-f7-not
+ids R-ABS-F7
+hex F7 15 24 10 00 00 C3
+watch 1024 1
+expect [1024]=2FFFEFDB
+end
+snippet abs-f7-neg
+ids R-ABS-F7
+hex F7 1D 28 10 00 00 C3
+watch 1028 1
+expect [1028]=2FFFEFD8 FL=*
+end
+snippet abs-f7-mul
+ids R-ABS-F7
+init EAX=2
+hex F7 25 2C 10 00 00 C3
+expect EAX=A0002058 EDX=1 FL=*
+end
+snippet abs-f7-imul
+ids R-ABS-F7
+init EAX=2
+hex F7 2D 30 10 00 00 C3
+expect EAX=A0002060 EDX=FFFFFFFF FL=*
+end
+snippet abs-f7-div
+ids R-ABS-F7
+init EAX=0 EDX=1
+hex F7 35 34 10 00 00 C3
+expect EAX=1 EDX=2FFFEFCC FL=*
+end
+snippet abs-f7-idiv
+ids R-ABS-F7
+init EAX=0 EDX=FFFFFFFF
+hex F7 3D 38 10 00 00 C3
+expect EAX=5 EDX=EFFFAEE8 FL=*
+end
+snippet abs-imul-reg
+ids R-ABS-IMUL
+init EAX=2 ECX=3 EDX=FFFFFFFF
+hex 0F AF 05 20 10 00 00 0F AF 0D 24 10 00 00 0F AF 15 28 10 00 00 C3
+expect EAX=A0002040 ECX=$(3*0xD0001024) EDX=$(-1*0xD0001028) FL=*
+end
+snippet abs-imul-reg2
+ids R-ABS-IMUL R-ABS-REGS
+init EBX=2 ESI=3 EDI=4
+hex 0F AF 1D 2C 10 00 00 0F AF 35 30 10 00 00 0F AF 3D 34 10 00 00 C3
+expect EBX=$(2*0xD000102C) ESI=$(3*0xD0001030) EDI=$(4*0xD0001034) FL=*
+end
+snippet abs-test-b-set
+ids R-ABS-TEST-B
+hex F6 05 39 11 00 00 01 C3
+expect FL=0000/08D5
+end
+snippet abs-test-b-clear
+ids R-ABS-TEST-B
+hex F6 05 32 11 00 00 01 C3
+expect FL=0044/08D5
+end
+snippet abs-test-dword-clear
+ids R-ABS-TEST
+hex F7 05 08 10 00 00 02 00 00 00 C3
+expect FL=0044/08D5
+end
+snippet abs-test-dword-set
+ids R-ABS-TEST
+hex F7 05 10 10 00 00 10 00 00 00 C3
+expect FL=0000/08D5
+end

@@ -1,0 +1,354 @@
+# The worked examples of the card, byte for byte, each run with a hand-predicted effect.
+# P(a) = the pattern dword at a (0xD0000000 | a), B(a) = the pattern byte (see tools/refcheck). Globals: CRYSTALS 0x100C, POS_X 0x1020,
+# BOOT_DRIVE 0x109C, KEYS 0x1100, MAP 0x2000, CAMX 0x3000, SIN 0x4000, SHADE 0x10000, BACKBUF 0x20000.
+
+# R-USE-LE: 0x00012345 is 45 23 01 00
+snippet ex-le-45230100
+ids R-USE-LE
+hex B8 45 23 01 00 C3
+expect EAX=00012345
+end
+
+# R-RR-TABLE worked example: 2B C1 = sub eax, ecx ; 3B C1 = cmp eax, ecx (JB jumps when eax < ecx)
+snippet ex-sub-eax-ecx
+ids R-SUB-RR R-USE-FORMAT
+init EAX=50 ECX=8
+hex 2B C1 C3
+expect EAX=48 ECX=8 FL=*
+end
+snippet ex-cmp-jb-taken
+ids R-CMP-RR R-JB
+init EAX=3 ECX=5
+hex 3B C1 B8 00 00 00 00 72 05 B8 01 00 00 00 C3
+expect EAX=0 FL=*
+end
+snippet ex-cmp-jb-not-greater
+ids R-CMP-RR R-JB
+init EAX=5 ECX=3
+hex 3B C1 B8 00 00 00 00 72 05 B8 01 00 00 00 C3
+expect EAX=1 FL=*
+end
+snippet ex-cmp-jb-not-equal
+ids R-CMP-RR R-JB
+init EAX=5 ECX=5
+hex 3B C1 B8 00 00 00 00 72 05 B8 01 00 00 00 C3
+expect EAX=1 FL=*
+end
+
+# R-MEM-ESP: 8B 8C 24 04 00 00 00 = mov ecx, [esp+4]  (push edx, push eax: [esp+4] is the old edx)
+snippet ex-mov-ecx-esp4
+ids R-MEM-ESP
+hex 52 50 8B 8C 24 04 00 00 00 58 5A C3
+expect ECX=44444444 EAX=11111111 EDX=44444444
+end
+
+# absolute forms
+snippet ex-abs-load-ecx-crystals
+ids R-ABS-LOAD
+hex 8B 0D 0C 10 00 00 C3
+expect ECX=$P(0x100C)
+end
+snippet ex-abs-store-edx-crystals
+ids R-ABS-STORE
+hex 89 15 0C 10 00 00 C3
+watch 100C 1
+expect [100C]=44444444
+end
+snippet ex-abs-load-bl-bootdrive
+ids R-ABS-LOAD-B
+hex 8A 1D 9C 10 00 00 C3
+expect EBX=2222229C
+end
+snippet ex-abs-store-cl-bootdrive
+ids R-ABS-STORE-B
+hex 88 0D 9C 10 00 00 C3
+watch 109C 1
+expect [109C]=D0001033
+end
+snippet ex-abs-movzx-edx-keys11
+ids R-ABS-MOVZX-B
+hex 0F B6 15 11 11 00 00 C3
+expect EDX=11
+end
+snippet ex-abs-movsx-ecx-keys0
+ids R-ABS-MOVSX-B
+hex C6 05 00 11 00 00 80 0F BE 0D 00 11 00 00 C3
+expect ECX=FFFFFF80
+end
+snippet ex-abs-movsx-eax-posx
+ids R-ABS-MOVSX-W
+hex C7 05 20 10 00 00 01 80 00 00 0F BF 05 20 10 00 00 C3
+expect EAX=FFFF8001
+end
+snippet ex-abs-mul-posx
+ids R-ABS-F7
+init EAX=10
+hex F7 25 20 10 00 00 C3
+expect EAX=00010200 EDX=0000000D FL=*
+end
+
+# [reg]
+snippet ex-reg-load-eax-ebx
+ids R-REG-LOAD
+init EBX=1020
+hex 8B 03 C3
+expect EAX=$P(0x1020)
+end
+snippet ex-reg-store-edx-ecx
+ids R-REG-STORE
+init EDX=5900 ECX=AB
+hex 89 0A C3
+watch 5900 1
+expect [5900]=000000AB
+end
+snippet ex-reg-movzx-esi
+ids R-REG-LOAD-B
+init ESI=1111
+hex 0F B6 06 C3
+expect EAX=11
+end
+snippet ex-reg-store-b-edi
+ids R-REG-STORE-B
+init EDI=5900 EAX=A5
+hex 88 07 C3
+watch 5900 1
+expect [5900]=D00059A5
+end
+
+# [reg + disp32]
+snippet ex-disp-load-sin-map
+ids R-DISP-LOAD
+init EBX=8 ESI=C
+hex 8B 83 00 40 00 00 8B 8E 00 20 00 00 C3
+expect EAX=$P(0x4008) ECX=$P(0x200C)
+end
+snippet ex-disp-store-sin
+ids R-DISP-STORE
+init EBX=10 ECX=1234
+hex 89 8B 00 40 00 00 C3
+watch 4010 1
+expect [4010]=1234
+end
+snippet ex-disp-movzx-b-map
+ids R-DISP-MOVZX-B
+init ESI=5
+hex 0F B6 86 00 20 00 00 C3
+expect EAX=$B(0x2005)
+end
+snippet ex-disp-movzx-w-sin
+ids R-DISP-MOVZX-W
+init EDI=2
+hex 0F B7 87 00 40 00 00 C3
+expect EAX=$W(0x4002)
+end
+snippet ex-disp-store-b-backbuf
+ids R-DISP-STORE-B
+init EDI=4 EAX=77
+hex 88 87 00 00 02 00 C3
+watch 20004 1
+expect [20004]=D0020077
+end
+snippet ex-disp-mov-imm32-sin
+ids R-DISP-MOV-IMM32
+init EBX=20
+hex C7 83 00 40 00 00 00 00 00 00 C3
+watch 4020 1
+expect [4020]=0
+end
+snippet ex-disp-mov-imm8-backbuf
+ids R-DISP-MOV-IMM8
+init EDI=8
+hex C6 87 00 00 02 00 00 C3
+watch 20008 1
+expect [20008]=D0020000
+end
+snippet ex-disp-add-eax-sin
+ids R-DISP-ALU-LOAD
+init EAX=1 EBX=8
+hex 03 83 00 40 00 00 C3
+expect EAX=D0004009 FL=*
+end
+
+# SIB
+snippet ex-sib0-load
+ids R-SIB0-LOAD
+init EBX=2
+hex 8B 04 9D 00 40 00 00 C3
+expect EAX=$P(0x4008)
+end
+snippet ex-sib0-store
+ids R-SIB0-STORE
+init ECX=3 EAX=1234
+hex 89 04 8D 00 30 00 00 C3
+watch 300C 1
+expect [300C]=1234
+end
+snippet ex-sib0-movzx-b
+ids R-SIB0-MOVZX-B
+init ESI=7
+hex 0F B6 04 35 00 20 00 00 C3
+expect EAX=$B(0x2007)
+end
+snippet ex-sib0-store-b
+ids R-SIB0-STORE-B
+init EDI=10 EAX=5A
+hex 88 04 3D 00 20 00 00 C3
+watch 2010 1
+expect [2010]=D000205A
+end
+snippet ex-sib2-load
+ids R-SIB2-LOAD
+init ESI=8 EDX=2
+hex 8B 8C 96 00 00 01 00 C3
+expect ECX=$P(0x10010)
+end
+snippet ex-sib2-store
+ids R-SIB2-STORE
+init EDI=4 ECX=2 EAX=CAFE
+hex 89 84 8F 00 30 00 00 C3
+watch 300C 1
+expect [300C]=CAFE
+end
+snippet ex-sib2-movzx-b
+ids R-SIB2-MOVZX-B
+init EBX=4 ECX=7
+hex 0F B6 84 0B 00 20 00 00 C3
+expect EAX=$B(0x200B)
+end
+snippet ex-sib2-store-b
+ids R-SIB2-STORE-B
+init EDI=8 ESI=4 EAX=5A
+hex 88 84 37 00 00 02 00 C3
+watch 2000C 1
+expect [2000C]=D002005A
+end
+snippet ex-sib1-store
+ids R-SIB1-STORE
+init EDI=5900 ECX=2 EAX=ABCD1234
+hex 89 04 8F C3
+watch 5908 1
+expect [5908]=ABCD1234
+end
+
+# lea, mov imm32, ALU imm
+snippet ex-lea-ecx-ebx-100
+ids R-LEA-DISP
+init EBX=5
+hex 8D 8B 00 01 00 00 C3
+expect ECX=105
+end
+snippet ex-mov-ecx-320
+ids R-MOV-IMM32
+hex B9 40 01 00 00 C3
+expect ECX=140
+end
+snippet ex-sub-ecx-1
+ids R-ALU-IMM8
+init ECX=140
+hex 83 E9 01 C3
+expect ECX=13F FL=*
+end
+snippet ex-cmp-edx-100-equal
+ids R-ALU-IMM8 R-CMP-IMM8
+init EDX=64
+hex 83 FA 64 B8 00 00 00 00 74 05 B8 01 00 00 00 C3
+expect EAX=0 FL=*
+end
+snippet ex-cmp-edx-100-differ
+ids R-ALU-IMM8 R-CMP-IMM8
+init EDX=65
+hex 83 FA 64 B8 00 00 00 00 74 05 B8 01 00 00 00 C3
+expect EAX=1 FL=*
+end
+snippet ex-and-ecx-3ff
+ids R-ALU-IMM32 R-AND-IMM32
+init ECX=12345
+hex 81 E1 FF 03 00 00 C3
+expect ECX=345 FL=*
+end
+snippet ex-cmp-ebx-320-equal
+ids R-ALU-IMM32 R-CMP-IMM32
+init EBX=140
+hex 81 FB 40 01 00 00 B8 00 00 00 00 74 05 B8 01 00 00 00 C3
+expect EAX=0 FL=*
+end
+snippet ex-cmp-ebx-320-differ
+ids R-ALU-IMM32 R-CMP-IMM32
+init EBX=141
+hex 81 FB 40 01 00 00 B8 00 00 00 00 74 05 B8 01 00 00 00 C3
+expect EAX=1 FL=*
+end
+
+# movzx / movsx
+snippet ex-movzx-eax-cx
+ids R-MOVZX-W
+init ECX=AABBCCDD
+hex 0F B7 C1 C3
+expect EAX=0000CCDD
+end
+snippet ex-movsx-edx-bl
+ids R-MOVSX-B
+init EBX=80
+hex 0F BE D3 C3
+expect EDX=FFFFFF80
+end
+snippet ex-movsx-eax-dx
+ids R-MOVSX-W
+init EDX=F234
+hex 0F BF C2 C3
+expect EAX=FFFFF234
+end
+
+# x87: fild dword [0x1040] then fistp dword [0x1004]
+snippet ex-fild-fistp-minus1
+ids R-X87-FILD R-X87-FISTP R-X87-FNINIT
+hex C7 05 40 10 00 00 FF FF FF FF DB E3 DB 05 40 10 00 00 DB 1D 04 10 00 00 C3
+watch 1004 1
+expect [1004]=FFFFFFFF
+end
+snippet ex-fild-fistp-100000
+ids R-X87-FILD R-X87-FISTP R-X87-FNINIT
+hex C7 05 40 10 00 00 A0 86 01 00 DB E3 DB 05 40 10 00 00 DB 1D 04 10 00 00 C3
+watch 1004 1
+expect [1004]=000186A0
+end
+
+# R-LONGJCC: 75 07 BD 18 82 00 00 FF E5 (the target 0x8218 is the SYS.HALT stub, which 10-tables.snip fills with a jump to a probe that returns EAX = 0x8218)
+snippet ex-longjcc-equal-jumps
+ids R-LONGJCC
+flags 40
+hex 75 07 BD 18 82 00 00 FF E5 B8 BB 00 00 00 C3
+expect EAX=8218 FL=*
+end
+snippet ex-longjcc-not-equal-hops
+ids R-LONGJCC
+flags 0
+hex 75 07 BD 18 82 00 00 FF E5 B8 BB 00 00 00 C3
+expect EAX=BB FL=*
+end
+
+# R-LGDT / R-LIDT examples. lgdt [0x7C78] loads whatever lies there (22 C0 EA 89 7C 08: limit C022, base 087C89EA); sgdt (hand-typed
+# probe, not on the card) reads it back and the original GDT register is restored with lgdt [0x7CBC].
+snippet ex-lgdt-7c78
+ids R-LGDT
+hex 0F 01 15 78 7C 00 00 0F 01 05 00 59 00 00 0F 01 15 BC 7C 00 00 C3
+watch 5900 2
+expect [5900]=89EAC022 [5904]=D000087C
+end
+# lidt [0x7D00] after writing limit 01FF, base 0x600 there; read back with sidt; restore lidt [0xBA88]
+snippet ex-lidt-7d00
+ids R-LIDT
+hex C7 05 00 7D 00 00 FF 01 00 06 C7 05 04 7D 00 00 00 00 00 00 0F 01 1D 00 7D 00 00 0F 01 0D 00 59 00 00 0F 01 1D 88 BA 00 00 C3
+watch 5900 2
+expect [5900]=060001FF [5904]=D0000000
+end
+
+# R-PORT-DX / R-WARN-66: `66 BA` is wrong because the 66 prefix makes the immediate 2 bytes, so only DX is loaded and the next two bytes
+# (00 00 here) are decoded as another instruction (add [eax], al)
+snippet ex-66-ba-shortens
+ids R-PORT-DX R-WARN-66
+init EAX=5900
+hex 66 BA F8 03 00 00 C3
+watch 5900 1
+expect EDX=444403F8 [5900]=D0005900 FL=*
+end

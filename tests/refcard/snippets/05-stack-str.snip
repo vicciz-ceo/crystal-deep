@@ -1,0 +1,696 @@
+# one-byte register opcodes, stack, string instructions, ESP/EBP table cells, [esp]/[ebp] forms, shrd/shld pairs (sections 2.5, 2.6, 2.9, 2.10, 2.11)
+
+# ---- inc / dec ----
+snippet inc-all
+ids R-INC R-REGOP-TABLE
+hex 40 41 42 43 46 47 C3
+expect EAX=11111112 ECX=33333334 EDX=44444445 EBX=22222223 ESI=55555556 EDI=66666667 FL=*
+end
+snippet dec-all
+ids R-DEC R-REGOP-TABLE
+hex 48 49 4A 4B 4E 4F C3
+expect EAX=11111110 ECX=33333332 EDX=44444443 EBX=22222221 ESI=55555554 EDI=66666665 FL=*
+end
+snippet inc-ebp-esp-cells
+ids R-INC R-DEC R-REGOP-TABLE
+hex 8B F4 44 8B C4 4C 8B CC 8B FD 45 8B D5 4D 8B DD C3
+expect ESI=9EFFC EAX=9EFFD ECX=9EFFC EDI=@CODE EDX=$(@CODE)+1 EBX=@CODE FL=*
+end
+snippet inc-keeps-cf
+ids R-INC
+flags 0001
+hex 40 C3
+expect EAX=11111112 FL=0005/08D5
+end
+snippet inc-overflow
+ids R-INC
+init EAX=7FFFFFFF
+hex 40 C3
+expect EAX=80000000 FL=0894/08D5
+end
+snippet dec-keeps-cf-overflow
+ids R-DEC
+flags 0001
+init EAX=80000000
+hex 48 C3
+expect EAX=7FFFFFFF FL=0815/08D5
+end
+snippet dec-zero
+ids R-DEC
+init ECX=1
+hex 49 C3
+expect ECX=0 FL=0044/08D5
+end
+
+# ---- push / pop ----
+snippet push-pop-all
+ids R-PUSH R-POP R-REGOP-TABLE
+hex 50 51 52 53 56 57 58 59 5A 5B 5E 5F C3
+expect EAX=66666666 ECX=55555555 EDX=22222222 EBX=44444444 ESI=33333333 EDI=11111111
+end
+snippet push-pop-esp-ebp
+ids R-PUSH R-POP R-REGOP-TABLE
+hex 54 58 55 59 8B F4 56 5C 8B D4 50 5D 8B DD C3
+expect EAX=9EFFC ECX=@CODE ESI=9EFFC EDX=9EFFC EBX=9EFFC
+end
+snippet push-value-layout
+ids R-PUSH R-MEM-RULE R-LODSD
+hex B8 EF BE AD DE 50 8B F4 AD 59 C3
+expect EAX=DEADBEEF ECX=DEADBEEF ESI=9EFFC
+end
+snippet pushad-layout-popad
+ids R-PUSHAD R-POPAD R-REP-MOVSD
+hex 60 8B F4 BF 00 40 00 00 B9 08 00 00 00 F3 A5 61 C3
+watch 4000 8
+expect [4000]=66666666 [4004]=55555555 [4008]=@CODE [400C]=9EFFC [4010]=22222222 [4014]=44444444 [4018]=33333333 [401C]=11111111
+end
+snippet popad-restores
+ids R-PUSHAD R-POPAD
+hex 60 B8 01 00 00 00 BB 02 00 00 00 BE 03 00 00 00 BF 04 00 00 00 B9 05 00 00 00 BA 06 00 00 00 61 C3
+end
+snippet popad-discards-esp
+ids R-POPAD R-PUSHAD
+hex 60 8B F4 C7 86 0C 00 00 00 00 00 01 00 61 C3
+end
+snippet pushfd-popeax
+ids R-PUSHFD
+flags 0C95
+hex 9C 58 C3
+expect EAX=C97 FL=0C95/0CD5
+end
+snippet popfd-sets
+ids R-POPFD
+hex B8 45 00 00 00 50 9D C3
+expect EAX=45 FL=0045/0CD5
+end
+snippet popfd-df
+ids R-POPFD R-CLD
+hex B8 00 04 00 00 50 9D C3
+expect EAX=400 FL=0400/0CD5
+end
+snippet cld-clears
+ids R-CLD
+flags 0400
+hex FC C3
+expect FL=0000/0CD5
+end
+
+# ---- string instructions ----
+snippet stosb
+ids R-STOSB
+hex BF 00 40 00 00 B0 5A AA C3
+watch 4000 1
+expect EAX=1111115A EDI=4001 [4000]=D000405A
+end
+snippet stosd
+ids R-STOSD
+hex BF 04 40 00 00 AB C3
+watch 4004 2
+expect EDI=4008 [4004]=11111111
+end
+snippet lodsb
+ids R-LODSB
+hex BE 20 11 00 00 AC C3
+expect EAX=11111120 ESI=1121
+end
+snippet lodsd
+ids R-LODSD
+hex BE 30 40 00 00 AD C3
+expect EAX=D0004030 ESI=4034
+end
+snippet movsb
+ids R-MOVSB
+hex BE 20 11 00 00 BF 00 42 00 00 A4 C3
+watch 4200 1
+expect ESI=1121 EDI=4201 [4200]=D0004220
+end
+snippet movsd
+ids R-MOVSD
+hex BE 40 40 00 00 BF 00 43 00 00 A5 C3
+watch 4300 2
+expect ESI=4044 EDI=4304 [4300]=D0004040
+end
+snippet rep-stosb
+ids R-REP-STOSB
+hex B9 10 00 00 00 BF 00 44 00 00 B0 07 F3 AA C3
+watch 4400 5
+expect ECX=0 EAX=11111107 EDI=4410 [4400]=07070707 [4404]=07070707 [4408]=07070707 [440C]=07070707
+end
+snippet rep-stosd
+ids R-REP-STOSD
+hex B9 04 00 00 00 BF 00 45 00 00 F3 AB C3
+watch 4500 5
+expect ECX=0 EDI=4510 [4500]=11111111 [4504]=11111111 [4508]=11111111 [450C]=11111111
+end
+snippet rep-movsb
+ids R-REP-MOVSB
+hex B9 05 00 00 00 BE 10 11 00 00 BF 00 47 00 00 F3 A4 C3
+watch 4700 2
+expect ECX=0 ESI=1115 EDI=4705 [4700]=13121110 [4704]=D0004714
+end
+snippet rep-movsd
+ids R-REP-MOVSD
+hex B9 03 00 00 00 BE 00 48 00 00 BF 00 49 00 00 F3 A5 C3
+watch 4900 4
+expect ECX=0 ESI=480C EDI=490C [4900]=D0004800 [4904]=D0004804 [4908]=D0004808 [490C]=D000490C
+end
+snippet rep-zero-count
+ids R-REP-STOSB R-REP-MOVSD
+hex B9 00 00 00 00 BF 00 44 00 00 F3 AA C3
+watch 4400 1
+expect ECX=0 EDI=4400 [4400]=D0004400
+end
+snippet rep-stosb-card-backbuf
+ids R-REP-STOSB
+hex B9 00 FA 00 00 BF 00 00 02 00 B0 07 F3 AA C3
+watch 2F9FC 1
+expect ECX=0 EAX=11111107 EDI=2FA00 [2F9FC]=07070707
+end
+snippet rep-stosb-card-backbuf-start
+ids R-REP-STOSB
+hex B9 00 FA 00 00 BF 00 00 02 00 B0 07 F3 AA C3
+watch 20000 1
+expect ECX=0 EAX=11111107 EDI=2FA00 [20000]=07070707
+end
+
+# ---- setcc (flags: CF 0001, ZF 0040, SF 0080, OF 0800); four byte registers per snippet ----
+snippet setb-t
+ids R-SETB
+flags 0001
+hex 0F 92 C0 0F 92 C1 0F 92 C2 0F 92 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setb-f
+ids R-SETB
+hex 0F 92 C0 0F 92 C1 0F 92 C2 0F 92 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setae-t
+ids R-SETAE
+hex 0F 93 C0 0F 93 C1 0F 93 C2 0F 93 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setae-f
+ids R-SETAE
+flags 0001
+hex 0F 93 C0 0F 93 C1 0F 93 C2 0F 93 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet sete-t
+ids R-SETE
+flags 0040
+hex 0F 94 C0 0F 94 C1 0F 94 C2 0F 94 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet sete-f
+ids R-SETE
+hex 0F 94 C0 0F 94 C1 0F 94 C2 0F 94 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setne-t
+ids R-SETNE
+hex 0F 95 C0 0F 95 C1 0F 95 C2 0F 95 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setne-f
+ids R-SETNE
+flags 0040
+hex 0F 95 C0 0F 95 C1 0F 95 C2 0F 95 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setbe-cf
+ids R-SETBE
+flags 0001
+hex 0F 96 C0 0F 96 C1 0F 96 C2 0F 96 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setbe-zf
+ids R-SETBE
+flags 0040
+hex 0F 96 C0 C3
+expect EAX=11111101
+end
+snippet setbe-f
+ids R-SETBE
+hex 0F 96 C0 0F 96 C1 0F 96 C2 0F 96 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet seta-t
+ids R-SETA
+hex 0F 97 C0 0F 97 C1 0F 97 C2 0F 97 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet seta-cf
+ids R-SETA
+flags 0001
+hex 0F 97 C0 C3
+expect EAX=11111100
+end
+snippet seta-zf
+ids R-SETA
+flags 0040
+hex 0F 97 C0 C3
+expect EAX=11111100
+end
+snippet sets-t
+ids R-SETS
+flags 0080
+hex 0F 98 C0 0F 98 C1 0F 98 C2 0F 98 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet sets-f
+ids R-SETS
+hex 0F 98 C0 0F 98 C1 0F 98 C2 0F 98 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setns-t
+ids R-SETNS
+hex 0F 99 C0 0F 99 C1 0F 99 C2 0F 99 C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setns-f
+ids R-SETNS
+flags 0080
+hex 0F 99 C0 0F 99 C1 0F 99 C2 0F 99 C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setl-sf
+ids R-SETL
+flags 0080
+hex 0F 9C C0 0F 9C C1 0F 9C C2 0F 9C C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setl-of
+ids R-SETL
+flags 0800
+hex 0F 9C C0 C3
+expect EAX=11111101
+end
+snippet setl-both
+ids R-SETL
+flags 0880
+hex 0F 9C C0 0F 9C C1 0F 9C C2 0F 9C C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setl-none
+ids R-SETL
+hex 0F 9C C0 C3
+expect EAX=11111100
+end
+snippet setge-both
+ids R-SETGE
+flags 0880
+hex 0F 9D C0 0F 9D C1 0F 9D C2 0F 9D C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setge-none
+ids R-SETGE
+hex 0F 9D C0 C3
+expect EAX=11111101
+end
+snippet setge-sf
+ids R-SETGE
+flags 0080
+hex 0F 9D C0 0F 9D C1 0F 9D C2 0F 9D C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setge-of
+ids R-SETGE
+flags 0800
+hex 0F 9D C0 C3
+expect EAX=11111100
+end
+snippet setle-zf
+ids R-SETLE
+flags 0040
+hex 0F 9E C0 0F 9E C1 0F 9E C2 0F 9E C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setle-sf
+ids R-SETLE
+flags 0080
+hex 0F 9E C0 C3
+expect EAX=11111101
+end
+snippet setle-of
+ids R-SETLE
+flags 0800
+hex 0F 9E C0 C3
+expect EAX=11111101
+end
+snippet setle-both
+ids R-SETLE
+flags 0880
+hex 0F 9E C0 0F 9E C1 0F 9E C2 0F 9E C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setle-none
+ids R-SETLE
+hex 0F 9E C0 C3
+expect EAX=11111100
+end
+snippet setg-none
+ids R-SETG
+hex 0F 9F C0 0F 9F C1 0F 9F C2 0F 9F C3 C3
+expect EAX=11111101 ECX=33333301 EDX=44444401 EBX=22222201
+end
+snippet setg-both
+ids R-SETG
+flags 0880
+hex 0F 9F C0 C3
+expect EAX=11111101
+end
+snippet setg-zf
+ids R-SETG
+flags 0040
+hex 0F 9F C0 0F 9F C1 0F 9F C2 0F 9F C3 C3
+expect EAX=11111100 ECX=33333300 EDX=44444400 EBX=22222200
+end
+snippet setg-sf
+ids R-SETG
+flags 0080
+hex 0F 9F C0 C3
+expect EAX=11111100
+end
+snippet setg-of
+ids R-SETG
+flags 0800
+hex 0F 9F C0 C3
+expect EAX=11111100
+end
+snippet setcc-keeps-flags
+ids R-SETE R-SETB
+flags 08C5
+hex 0F 94 C0 0F 92 C1 C3
+expect EAX=11111101 ECX=33333301
+end
+
+# ---- [esp] and [ebp] forms ----
+snippet mem-esp-load
+ids R-MEM-ESP
+hex B8 78 56 34 12 50 B8 21 43 65 87 50 8B 14 24 8B 9C 24 04 00 00 00 59 59 C3
+expect EDX=87654321 EBX=12345678 ECX=12345678 EAX=87654321
+end
+snippet mem-esp-store
+ids R-MEM-ESP
+hex 50 50 BB EF BE AD DE 89 1C 24 89 8C 24 04 00 00 00 5A 5E C3
+expect EBX=DEADBEEF EDX=DEADBEEF ESI=33333333
+end
+snippet mem-esp-eax
+ids R-MEM-ESP
+hex B8 78 56 34 12 50 33 C0 8B 04 24 5B C3
+expect EAX=12345678 EBX=12345678 FL=*
+end
+snippet mem-ebp-disp8-zero
+ids R-MEM-EBP
+hex 8B 45 00 C3
+expect EAX=C300458B
+end
+snippet mem-ebp-disp32
+ids R-MEM-EBP
+hex 8B 85 01 00 00 00 C3
+expect EAX=00000185
+end
+snippet mem-ebp-abs-is-not-ebp
+ids R-MEM-EBP R-ABS-LOAD
+hex 8B 05 00 10 00 00 C3
+expect EAX=D0001000
+end
+snippet mem-ebp-store-load
+ids R-MEM-EBP
+hex 8B FD BD 00 40 00 00 89 5D 00 89 8D 10 00 00 00 8B 55 00 8B B5 10 00 00 00 8B EF C3
+watch 4000 5
+expect EDI=@CODE EDX=22222222 ESI=33333333 [4000]=22222222 [4010]=33333333
+end
+
+# ---- ESP / EBP columns of the shared tables ----
+snippet esp-alu8-add-sub-cmp
+ids R-ALU-IMM-TABLE R-ADD-IMM8 R-SUB-IMM8 R-CMP-IMM8
+hex 8B F4 83 C4 10 8B C4 8B E6 83 EC 20 8B CC 8B E6 83 FC 7F C3
+expect ESI=9EFFC EAX=9F00C ECX=9EFDC FL=0014/08D5
+end
+snippet esp-alu8-or-and-xor
+ids R-ALU-IMM-TABLE R-OR-IMM8 R-AND-IMM8 R-XOR-IMM8
+hex 8B F4 83 CC 01 8B C4 8B E6 83 E4 F0 8B CC 8B E6 83 F4 02 8B D4 8B E6 C3
+expect ESI=9EFFC EAX=9EFFD ECX=9EFF0 EDX=9EFFE FL=*
+end
+snippet esp-alu8-adc-sbb
+ids R-ALU-IMM-TABLE R-ADC-IMM8 R-SBB-IMM8
+flags 0001
+hex 8B F4 83 D4 05 8B DC 8B E6 83 DC 05 8B FC 8B E6 C3
+expect ESI=9EFFC EBX=9F002 EDI=9EFF7 FL=*
+end
+snippet esp-alu32-sub
+ids R-ALU-IMM-TABLE R-SUB-IMM32
+hex 8B F4 81 EC 00 01 00 00 8B C4 8B E6 C3
+expect ESI=9EFFC EAX=9EEFC FL=*
+end
+snippet ebp-alu8-add-sub-or
+ids R-ALU-IMM-TABLE R-ADD-IMM8 R-SUB-IMM8 R-OR-IMM8
+hex 8B FD 83 C5 10 8B C5 8B EF 83 ED 20 8B CD 8B EF 83 CD 01 8B D5 8B EF C3
+expect EDI=@CODE EAX=$(@CODE)+0x10 ECX=$(@CODE)-0x20 EDX=$(@CODE)+1 FL=*
+end
+snippet ebp-alu8-and-xor
+ids R-ALU-IMM-TABLE R-AND-IMM8 R-XOR-IMM8
+hex 8B FD 83 E5 F0 8B DD 8B EF 83 F5 03 8B F5 8B EF C3
+expect EDI=@CODE EBX=@CODE ESI=$(@CODE)+3 FL=*
+end
+snippet ebp-alu8-adc-sbb
+ids R-ALU-IMM-TABLE R-ADC-IMM8 R-SBB-IMM8
+flags 0001
+hex 8B FD 83 D5 05 8B C5 8B EF 83 DD 05 8B CD 8B EF C3
+expect EDI=@CODE EAX=$(@CODE)+6 ECX=$(@CODE)-5 FL=*
+end
+snippet ebp-alu8-cmp
+ids R-ALU-IMM-TABLE R-CMP-IMM8
+hex 8B FD BD 05 00 00 00 83 FD 05 8B EF C3
+expect EDI=@CODE FL=0044/08D5
+end
+snippet ebp-alu32-add
+ids R-ALU-IMM-TABLE R-ADD-IMM32
+hex 8B FD 81 C5 00 01 00 00 8B C5 8B EF C3
+expect EDI=@CODE EAX=$(@CODE)+0x100 FL=*
+end
+snippet esp-shifts
+ids R-SHIFT-TABLE R-SHL-IMM R-SHR-IMM R-SHL-CL R-SAR-1
+init ECX=3
+hex 8B F4 D3 E4 8B DC 8B E6 C1 E4 04 8B C4 8B E6 C1 EC 04 8B D4 8B E6 D1 FC 8B FC 8B E6 C3
+expect ESI=9EFFC EBX=$0x9EFFC<<3 EAX=$0x9EFFC<<4 EDX=9EFF EDI=4F7FE FL=*
+end
+snippet ebp-shifts
+ids R-SHIFT-TABLE R-SHL-IMM R-SHR-IMM R-SHL-CL R-SAR-1
+init ECX=3
+hex 8B FD D3 E5 8B DD 8B EF C1 E5 04 8B C5 8B EF C1 ED 04 8B D5 8B EF D1 FD 8B F5 8B EF C3
+expect EDI=@CODE EBX=$(@CODE)<<3 EAX=$(@CODE)<<4 EDX=$(@CODE)>>4 ESI=$(@CODE)>>1 FL=*
+end
+snippet esp-f7-not-neg
+ids R-F7-TABLE R-NOT R-NEG
+hex 8B F4 F7 D4 8B C4 8B E6 F7 DC 8B CC 8B E6 C3
+expect ESI=9EFFC EAX=FFF61003 ECX=FFF61004 FL=*
+end
+snippet ebp-f7-not-neg
+ids R-F7-TABLE R-NOT R-NEG
+hex 8B FD F7 D5 8B C5 8B EF F7 DD 8B CD 8B EF C3
+expect EDI=@CODE EAX=$~(@CODE) ECX=$-(@CODE) FL=*
+end
+snippet esp-f7-mul
+ids R-F7-TABLE R-MUL
+init EAX=10
+hex F7 E4 C3
+expect EAX=$0x10*0x9EFFC EDX=0 FL=*
+end
+snippet ebp-f7-mul
+ids R-F7-TABLE R-MUL
+init EAX=10
+hex F7 E5 C3
+expect EAX=$(@CODE)*0x10 EDX=0 FL=*
+end
+snippet esp-f7-imul
+ids R-F7-TABLE R-IMUL1
+init EAX=FFFFFFFF
+hex F7 EC C3
+expect EAX=$-0x9EFFC EDX=FFFFFFFF FL=*
+end
+snippet ebp-f7-imul
+ids R-F7-TABLE R-IMUL1
+init EAX=2
+hex F7 ED C3
+expect EAX=$(@CODE)*2 EDX=0 FL=*
+end
+snippet esp-f7-div
+ids R-F7-TABLE R-DIV
+init EAX=$0x9EFFC*3+5 EDX=0
+hex F7 F4 C3
+expect EAX=3 EDX=5 FL=*
+end
+snippet ebp-f7-div
+ids R-F7-TABLE R-DIV
+init EAX=1000 EDX=0
+hex F7 F5 C3
+expect EAX=0 EDX=1000 FL=*
+end
+snippet esp-f7-idiv
+ids R-F7-TABLE R-IDIV R-CDQ
+init EAX=$-(0x9EFFC*3+5)
+hex 99 F7 FC C3
+expect EAX=$-3 EDX=$-5 FL=*
+end
+snippet ebp-f7-idiv
+ids R-F7-TABLE R-IDIV R-CDQ
+init EAX=1000
+hex 99 F7 FD C3
+expect EAX=0 EDX=1000 FL=*
+end
+snippet esp-ebp-imul2
+ids R-IMUL2 R-MEM-RULE
+init EAX=3 ECX=2
+hex 0F AF C4 0F AF CD C3
+expect EAX=$3*0x9EFFC ECX=$(@CODE)*2 FL=*
+end
+snippet esp-movx-dest
+ids R-MOVX-TABLE R-MOVZX-W
+hex 8B F4 0F B7 E1 8B C4 8B E6 C3
+expect ESI=9EFFC EAX=3333
+end
+snippet ebp-movx-dest
+ids R-MOVX-TABLE R-MOVSX-W R-MOVSX-B
+init EBX=A2
+hex 8B FD 0F BF E9 8B D5 0F BE EB 8B F5 8B EF C3
+expect EDI=@CODE EDX=3333 ESI=FFFFFFA2
+end
+
+# ---- shrd / shld, all 30 GPR source/destination pairs, count 4 (10 perfect matchings of K6) ----
+# defaults: digit repeated: EAX 1, ECX 3, EDX 4, EBX 2, ESI 5, EDI 6; shrd: result = src digit then 7 dst digits
+snippet shrd4-r0-fwd
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC C1 04 0F AC D7 04 0F AC DE 04 C3
+expect ECX=13333333 EDI=46666666 ESI=25555555 FL=*
+end
+snippet shrd4-r0-rev
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC C8 04 0F AC FA 04 0F AC F3 04 C3
+expect EAX=31111111 EDX=64444444 EBX=52222222 FL=*
+end
+snippet shrd4-r1-fwd
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC C2 04 0F AC D9 04 0F AC F7 04 C3
+expect EDX=14444444 ECX=23333333 EDI=56666666 FL=*
+end
+snippet shrd4-r1-rev
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC D0 04 0F AC CB 04 0F AC FE 04 C3
+expect EAX=41111111 EBX=32222222 ESI=65555555 FL=*
+end
+snippet shrd4-r2-fwd
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC C3 04 0F AC F2 04 0F AC F9 04 C3
+expect EBX=12222222 EDX=54444444 ECX=63333333 FL=*
+end
+snippet shrd4-r2-rev
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC D8 04 0F AC D6 04 0F AC CF 04 C3
+expect EAX=21111111 ESI=45555555 EDI=36666666 FL=*
+end
+snippet shrd4-r3-fwd
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC C6 04 0F AC DF 04 0F AC CA 04 C3
+expect ESI=15555555 EDI=26666666 EDX=34444444 FL=*
+end
+snippet shrd4-r3-rev
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC F0 04 0F AC FB 04 0F AC D1 04 C3
+expect EAX=51111111 EBX=62222222 ECX=43333333 FL=*
+end
+snippet shrd4-r4-fwd
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC C7 04 0F AC CE 04 0F AC D3 04 C3
+expect EDI=16666666 ESI=35555555 EBX=42222222 FL=*
+end
+snippet shrd4-r4-rev
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 0F AC F8 04 0F AC F1 04 0F AC DA 04 C3
+expect EAX=61111111 ECX=53333333 EDX=24444444 FL=*
+end
+# shld dst, src, 4: result = 7 dst digits then src digit
+snippet shld4-r0-fwd
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 C1 04 0F A4 D7 04 0F A4 DE 04 C3
+expect ECX=33333331 EDI=66666664 ESI=55555552 FL=*
+end
+snippet shld4-r0-rev
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 C8 04 0F A4 FA 04 0F A4 F3 04 C3
+expect EAX=11111113 EDX=44444446 EBX=22222225 FL=*
+end
+snippet shld4-r1-fwd
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 C2 04 0F A4 D9 04 0F A4 F7 04 C3
+expect EDX=44444441 ECX=33333332 EDI=66666665 FL=*
+end
+snippet shld4-r1-rev
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 D0 04 0F A4 CB 04 0F A4 FE 04 C3
+expect EAX=11111114 EBX=22222223 ESI=55555556 FL=*
+end
+snippet shld4-r2-fwd
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 C3 04 0F A4 F2 04 0F A4 F9 04 C3
+expect EBX=22222221 EDX=44444445 ECX=33333336 FL=*
+end
+snippet shld4-r2-rev
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 D8 04 0F A4 D6 04 0F A4 CF 04 C3
+expect EAX=11111112 ESI=55555554 EDI=66666663 FL=*
+end
+snippet shld4-r3-fwd
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 C6 04 0F A4 DF 04 0F A4 CA 04 C3
+expect ESI=55555551 EDI=66666662 EDX=44444443 FL=*
+end
+snippet shld4-r3-rev
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 F0 04 0F A4 FB 04 0F A4 D1 04 C3
+expect EAX=11111115 EBX=22222226 ECX=33333334 FL=*
+end
+snippet shld4-r4-fwd
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 C7 04 0F A4 CE 04 0F A4 D3 04 C3
+expect EDI=66666661 ESI=55555553 EBX=22222224 FL=*
+end
+snippet shld4-r4-rev
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 0F A4 F8 04 0F A4 F1 04 0F A4 DA 04 C3
+expect EAX=11111116 ECX=33333335 EDX=44444442 FL=*
+end
+snippet shrd-cl-pairs
+ids R-SHRD-CL R-SHRD-TABLE
+init ECX=4
+hex 0F AD D0 0F AD F3 0F AD FA C3
+expect EAX=41111111 EBX=52222222 EDX=64444444 FL=*
+end
+snippet shld-cl-pairs
+ids R-SHLD-CL R-SHRD-TABLE
+init ECX=4
+hex 0F A5 D0 0F A5 F3 0F A5 FA C3
+expect EAX=11111114 EBX=22222225 EDX=44444446 FL=*
+end
+snippet shrd-esp-ebp-cells
+ids R-SHRD-IMM R-SHRD-TABLE R-SHLD-IMM
+hex 8B F4 0F AC C4 04 8B D4 8B E6 0F AC E0 04 C3
+expect ESI=9EFFC EDX=10009EFF EAX=C1111111 FL=*
+end
+snippet shrd-ebp-cells
+ids R-SHRD-IMM R-SHRD-TABLE
+hex 8B FD 0F AC DD 04 8B D5 8B EF 0F AC E9 04 C3
+expect EDI=@CODE EDX=$((@CODE)>>4)+0x20000000 ECX=$0x03333333+(((@CODE)&0xF)<<28) FL=*
+end
+snippet shld-esp-ebp-cells
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 8B F4 0F A4 CC 04 8B D4 8B E6 0F A4 E2 04 C3
+expect ESI=9EFFC EDX=09EFFC30 FL=*
+end
+snippet shld-ebp-cells
+ids R-SHLD-IMM R-SHRD-TABLE
+hex 8B FD 0F A4 F5 04 8B D5 8B EF 0F A4 EB 04 C3
+expect EDI=@CODE EDX=$((@CODE)<<4)+5 EBX=22222220 FL=*
+end

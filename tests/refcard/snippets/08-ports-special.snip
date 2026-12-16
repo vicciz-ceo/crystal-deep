@@ -1,0 +1,157 @@
+# port I/O, speaker, keyboard, DAC and serial; crash, hang and probe behaviour; lgdt / lidt in 32-bit code (sections 1.6, 2.12, 2.15, 3.4, 6)
+
+# ---- port 0x61: the imm8 and DX forms execute; v86 does not return the written bits 0-1 on a read (AL & 3 reads 0), bit 4 toggles ----
+snippet port-61-imm-roundtrip
+ids R-IN-IMM R-OUT-IMM R-PORT-61 R-OR-AL-IMM
+hex E4 61 0C 03 E6 61 E4 61 24 03 8B D8 E4 61 24 FC E6 61 E4 61 24 03 C3
+expect EBX=11111100 EAX=11111100|11111110 FL=*
+end
+snippet port-61-dx-roundtrip
+ids R-IN-DX R-OUT-DX R-PORT-DX R-PORT-61
+hex BA 61 00 00 00 EC 0C 03 EE EC 24 03 8B D8 EC 24 FC EE EC 24 03 C3
+expect EDX=61 EBX=11111100 EAX=11111100|11111110 FL=*
+end
+snippet port-in-al-unmapped
+ids R-IN-IMM R-WARN-DWORDIO
+hex E4 90 C3
+expect EAX=111111FF
+end
+snippet port-in-eax-imm-is-dword
+ids R-IN-EAX-IMM R-WARN-DWORDIO
+hex E5 90 C3
+expect EAX=FFFFFFFF
+end
+snippet port-in-eax-dx-is-dword
+ids R-IN-EAX-DX R-WARN-DWORDIO
+hex BA 90 00 00 00 ED C3
+expect EDX=90 EAX=FFFFFFFF
+end
+snippet port-out-eax-imm-runs
+ids R-OUT-EAX-IMM R-WARN-DWORDIO
+hex E7 90 C3
+end
+snippet port-out-eax-dx-runs
+ids R-OUT-EAX-DX R-WARN-DWORDIO
+hex BA 90 00 00 00 EF C3
+expect EDX=90
+end
+# ---- COM1 ----
+snippet com1-send-dx
+ids R-PORT-3F8 R-OUT-DX R-PORT-DX
+hex BA F8 03 00 00 B0 51 EE B0 0A EE C3
+serial Q\n
+expect EDX=3F8 EAX=1111110A
+end
+snippet com1-line-status
+ids R-PORT-3FD R-IN-DX R-PORT-DX
+hex BA FD 03 00 00 EC 24 20 C3
+expect EDX=3FD EAX=11111120 FL=*
+end
+# ---- PIT channel 0 and the command port ----
+snippet pit-ch0-latch
+ids R-PORT-40 R-PORT-43 R-IN-IMM R-OUT-IMM
+hex B0 34 E6 43 B0 00 E6 40 B0 10 E6 40 B0 00 E6 43 E4 40 0F B6 D8 E4 40 0F B6 F0 3C 11 0F 92 C2 B0 36 E6 43 B0 00 E6 40 E6 40 C3
+expect EAX=11111100 EDX=44444401 EBX=* ESI=* FL=*
+end
+# ---- keyboard: the runner sends 1E (make) and 9E (break) at the sync ----
+snippet kbd-send
+ids R-PORT-60
+sync 1
+keys 1E 9E
+hex C3
+end
+snippet kbd-port-60-64
+ids R-PORT-60 R-PORT-64 R-IN-IMM
+hex 33 C0 E4 64 8B D8 33 C0 E4 60 8B C8 33 C0 E4 64 8B F0 33 C0 E4 60 8B F8 C3
+expect EAX=9E EBX=1/1 ECX=1E ESI=1/1 EDI=9E FL=*
+end
+
+# ---- VGA DAC: index 5 = red, 6 = green, 7 = blue, drawn at the top left corner; the sync snippet takes the picture ----
+snippet dac-write
+ids R-PORT-3C8 R-PORT-3C9 R-PORT-DX R-OUT-DX R-ABS-MOV-IMM8
+sync 2
+pixel p0 0 0 255 0 0
+pixel p1 1 0 0 255 0
+pixel p2 2 0 0 0 255
+hex BA C8 03 00 00 B0 05 EE BA C9 03 00 00 B0 3F EE B0 00 EE EE EE B0 3F EE B0 00 EE EE EE B0 3F EE C6 05 00 00 0A 00 05 C6 05 01 00 0A 00 06 C6 05 02 00 0A 00 07 C3
+expect EDX=3C9 EAX=1111113F FL=*
+end
+
+# ---- NOP and CLI ----
+snippet nop-two
+ids R-NOP
+hex 90 90 C3
+end
+snippet cli-clears-if
+ids R-CLI R-IN-IMM R-OUT-IMM R-POPFD R-PUSHFD
+hex E4 21 0F B6 F0 E4 A1 0F B6 F8 B0 FF E6 21 E6 A1 B8 02 02 00 00 50 9D FA 9C 5A 8B C6 E6 21 8B C7 E6 A1 C3
+expect EDX=2 EAX=* ESI=* EDI=* FL=*
+end
+snippet probe-ret
+ids R-PROBE-RET R-PROBE-FILL R-NOP
+hex B8 07 00 00 00 C3 90 90 90 90 C3
+expect EAX=7
+end
+
+# ---- one image per snippet: crash and hang ----
+snippet int3-crash
+ids R-INT3 R-NOP
+group crash
+mode crash
+crashat $@CODE+2
+hex 90 CC C3
+end
+snippet probe-cc-crash
+ids R-PROBE-CC R-PROBE-FILL R-INT3
+group crash
+mode crash
+crashat $@CODE+1
+hex CC 90 90 90 90 C3
+end
+snippet cli-hlt-hang
+ids R-HLT R-CLI
+group hang
+mode hang
+hex FA F4 C3
+end
+snippet selfjmp-hang
+ids R-SELFJMP R-JMP-SHORT R-JREL
+group hang
+mode hang
+hex EB FE C3
+end
+snippet probe-hang
+ids R-PROBE-HANG R-PROBE-FILL R-SELFJMP
+group hang
+mode hang
+hex EB FE 90 90 90 C3
+end
+snippet speaker-programme
+ids R-PORT-42 R-PORT-43 R-PORT-61
+group speaker
+hex B0 B6 E6 43 B0 8C E6 42 B0 0A E6 42 E4 61 0C 03 E6 61 E4 61 24 FC E6 61 C3
+spk update 3 2700
+spk enable
+spk disable
+expect EAX=11111100|11111110 FL=*
+end
+
+# ---- lgdt / lidt, 32-bit forms: load a copy, then prove the copy is in use ----
+# GDT copy at C140 (null, code, data) with its register image at C158; the original's image at C160; IDT copy at C240
+# (4 gates, vector 3 -> handler at C380 which sets EBX = AA and returns with iretd) with its register image at C170.
+place C140 00 00 00 00 00 00 00 00 FF FF 00 00 00 9A CF 00 FF FF 00 00 00 92 CF 00
+place C158 17 00 40 C1 00 00
+place C160 17 00 A4 7C 00 00
+place C170 1F 00 40 C2 00 00
+place C240 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80 C3 08 00 00 8E 00 00
+place C380 BB AA 00 00 00 CF
+snippet lgdt-32-copy-is-used
+ids R-LGDT
+hex 0F 01 15 58 C1 00 00 C7 05 B4 7C 00 00 00 00 00 00 C7 05 B8 7C 00 00 00 00 00 00 B8 10 00 00 00 8E D8 C7 05 B4 7C 00 00 FF FF 00 00 C7 05 B8 7C 00 00 00 92 CF 00 0F 01 15 60 C1 00 00 C3
+expect EAX=10 FL=*
+end
+snippet lidt-32-copy-is-used
+ids R-LIDT R-INT3
+hex 0F 01 1D 70 C1 00 00 CC 0F 01 1D 88 BA 00 00 C3
+expect EBX=AA
+end

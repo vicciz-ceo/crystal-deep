@@ -1,0 +1,113 @@
+# worked examples of the prose rules: layout, ModR/M, SIB, EBP, registers, warnings
+
+snippet use-format-abs-imm-order
+ids R-USE-FORMAT R-USE-MODRM R-ABS-MOV-IMM32
+hex C7 05 00 52 00 00 78 56 34 12 C3
+watch 5200 1
+expect [5200]=12345678
+end
+snippet use-format-sib-disp-imm
+ids R-USE-FORMAT R-USE-SIB R-USE-MODRM R-SIB0-LOAD
+init ECX=2
+hex C7 04 8D 00 52 00 00 AA 00 00 00 C3
+watch 5208 1
+expect [5208]=000000AA
+end
+snippet use-modrm-mod10-reg-field-digit
+ids R-USE-MODRM R-DISP-ALU-IMM8
+init EBX=4
+hex 83 83 00 40 00 00 01 C3
+watch 4004 1
+expect [4004]=$P(0x4004)+1 FL=*
+end
+snippet use-sib-no-index-no-base
+ids R-USE-SIB R-USE-MODRM R-MEM-ESP
+hex B8 78 56 34 12 50 8B 04 24 59 C3
+expect EAX=12345678 ECX=12345678
+end
+snippet use-modrm-mod00-rm101-absolute
+ids R-USE-MODRM R-ABS-LOAD
+hex 8B 05 04 10 00 00 C3
+expect EAX=D0001004
+end
+
+snippet conv-ebp-overwritten-by-call
+ids R-CONV-EBP R-CALL-SEQ R-CALL-EBP
+hex BD 00 C0 00 00 FF D5 8B C5 C3
+expect EAX=C000
+end
+snippet conv-regs-call-keeps-esp
+ids R-CONV-REGS R-CALL-SEQ
+hex BD 00 C0 00 00 FF D5 8B C4 C3
+expect EAX=9EFFC
+end
+snippet conv-param-globals
+ids R-CONV-PARAM R-ABS-STORE-EAX R-ABS-LOAD-EAX
+hex B8 EF BE AD DE A3 94 10 00 00 33 C0 A1 94 10 00 00 C3
+watch 1094 1
+expect EAX=DEADBEEF [1094]=DEADBEEF FL=*
+end
+
+snippet warn-66-shortens-immediate
+ids R-WARN-66
+hex 66 B8 34 12 C3
+expect EAX=11111234
+end
+snippet warn-66-stray-shifts-bytes
+ids R-WARN-66
+hex 66 B8 78 56 34 12 C3
+expect EAX=1111566A FL=*
+end
+snippet warn-e8-rel32-call
+ids R-WARN-E8
+hex E8 01 00 00 00 C3 58 C3
+expect EAX=$(@CODE)+5
+end
+snippet warn-e9-rel32-jmp
+ids R-WARN-E8
+hex E9 01 00 00 00 CC B8 07 00 00 00 C3
+expect EAX=7
+end
+snippet warn-0f84-rel32-jcc
+ids R-WARN-E8
+flags 0040
+hex 0F 84 01 00 00 00 CC C3
+end
+snippet warn-byteregs-ah
+ids R-WARN-BYTEREG
+init EAX=000000AB
+hex 8A E0 C3
+expect EAX=0000ABAB
+end
+snippet warn-byteregs-mov-ah-imm
+ids R-WARN-BYTEREG R-MOV-IMM8
+hex B4 12 B7 5A C3
+expect EAX=11111211 EBX=22225A22
+end
+snippet warn-byteregs-bh-ch
+ids R-WARN-BYTEREG
+init ECX=33333399 EBX=2222BBAA
+hex 8A EF C3
+expect ECX=3333BB99
+end
+snippet warn-dir-89-source-in-reg-field
+ids R-WARN-DIR R-RR-TABLE
+hex 89 D8 C3
+expect EAX=22222222
+end
+snippet warn-dir-01-source-in-reg-field
+ids R-WARN-DIR
+hex 01 D8 C3
+expect EAX=33333333 FL=*
+end
+snippet warn-dir-shrd-exception
+ids R-WARN-DIR R-SHRD-IMM
+init EAX=12345678 EDX=9ABCDEF0
+hex 0F AC D0 08 C3
+expect EAX=F0123456 FL=*
+end
+snippet warn-espebp-bc-and-8bf4
+ids R-WARN-ESPEBP R-MOV-IMM32 R-MEM-RULE
+hex 8B F4 BC 00 F0 09 00 8B C4 8B E6 C3
+expect ESI=9EFFC EAX=9F000
+end

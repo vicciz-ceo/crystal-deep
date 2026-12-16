@@ -1,0 +1,1197 @@
+#!/usr/bin/env python3
+"""refcheck: runs the instruction-reference-card snippets on the emulated CPU and compares the results.
+
+Snippets are typed by hand in tests/refcard/snippets/*.snip (hex bytes copied from cards/REFERENCE.md, with the
+expected result predicted from the instruction's meaning and typed beside them). This tool only places bytes at
+addresses, formats numbers as little-endian bytes, runs tools/run, parses the serial lines and compares. It never
+encodes, decodes or interprets instructions. See tests/refcard/COVERAGE.md.
+
+usage: tools/refcheck [-h] [--only NAME[,NAME...]] [--ids] [--keep] [-v] [--coverage]
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RC = os.path.join(ROOT, "tests", "refcard")
+SNIPDIR = os.environ.get("REFCHECK_SNIPDIR", os.path.join(RC, "snippets"))
+SCRATCH = "/tmp/claude-0/s/625680877643/scratchpad/card-verifier"
+RUN = os.path.join(ROOT, "tools", "run")
+
+LOW_BASE = 0x7C00          # the image's first 35 sectors are loaded from 0x7C00 (boot sector + 0x7E00..0xC3FF)
+LOW_SIZE = 0x4800
+EXTRA_BASE = 0x40000       # records: tracks 2.. of the floppy are loaded here
+EXTRA_SIZE = 7 * 0x2400
+DRIVER = 0xB800
+R16B = 0x8B10             # second real-mode routine (jumped to from the end of r16.hex)
+REGS = ["EAX", "EBX", "ECX", "EDX", "ESI", "EDI"]
+DEFAULT_INIT = {"EAX": 0x11111111, "EBX": 0x22222222, "ECX": 0x33333333,
+                "EDX": 0x44444444, "ESI": 0x55555555, "EDI": 0x66666666}
+FLAGMASK = 0x0CD5          # CF PF AF ZF SF DF OF
+ESP_TOP = 0x9F000
+
+# regions the driver fills with the pattern dword = 0xD0000000 | address before every snippet
+PATTERN_REGIONS = [(0x1000, 0x5000), (0x10000, 0x40), (0x20000, 0x40), (0x31000, 0x40), (0x32000, 0x40),
+                   (0x33000, 0x40), (0x34000, 0x40), (0x35000, 0x40), (0x36000, 0x40), (0x37000, 0x40),
+                   (0xA0000, 0x40), (0xA300, 0x40), (0xA700, 0x40), (0xB000, 0x40), (0x9F000, 0x40)]
+
+
+def pattern_dword(addr):
+    """Expected dword at a 4-aligned address before the snippet runs, or None if the driver does not set it."""
+    for lo, size in PATTERN_REGIONS:
+        if lo <= addr < lo + size:
+            if 0x1100 <= addr < 0x1200:                       # byte region: byte at a = low byte of a
+                a = addr
+                return a & 0xFF | ((a + 1) & 0xFF) << 8 | ((a + 2) & 0xFF) << 16 | ((a + 3) & 0xFF) << 24
+            return 0xD0000000 | addr
+    return None
+
+
+def pat_byte(a):
+    d = pattern_dword(a & ~3)
+    if d is None:
+        raise ValueError("no pattern at %#x" % a)
+    return (d >> (8 * (a & 3))) & 0xFF
+
+
+def _helpers():
+    def P(a):
+        d = pattern_dword(a)
+        if d is None or a & 3:
+            raise ValueError("P(%#x): no aligned pattern dword" % a)
+        return d
+
+    def B(a):
+        return pat_byte(a)
+
+    def W(a):
+        return pat_byte(a) | pat_byte(a + 1) << 8
+
+    def SB(a):
+        v = pat_byte(a)
+        return (v | 0xFFFFFF00) if v & 0x80 else v
+
+    def SW(a):
+        v = W(a)
+        return (v | 0xFFFF0000) if v & 0x8000 else v
+    return {"P": P, "B": B, "W": W, "SB": SB, "SW": SW}
+
+
+def evalval(text):
+    """A value is hex digits, or '$expression' (decimal/0x numbers, + - * & | ^ << >>, P() B() W() SB() SW() read the
+    driver's memory pattern). Used to predict results from the instruction's meaning."""
+    if text.startswith("$"):
+        e = text[1:]
+        if not re.fullmatch(r"[0-9A-Fa-fx+\-*&|^<>()~ ,PBWS]*", e):
+            raise ValueError("bad expression %r" % text)
+        return eval(e, {"__builtins__": {}}, _helpers()) & 0xFFFFFFFF
+    return int(text, 16) & 0xFFFFFFFF
+
+
+def hexbytes(text):
+    toks = text.split()
+    for t in toks:
+        if not re.fullmatch(r"[0-9A-Fa-f]{2}", t):
+            raise ValueError("not a byte: %r" % t)
+    return bytes(int(t, 16) for t in toks)
+
+
+def le32(v):
+    return (v & 0xFFFFFFFF).to_bytes(4, "little")
+
+
+class Snip:
+    def __init__(self, name, src):
+        self.name = name
+        self.src = src
+        self.ids = []
+        self.code = b""
+        self.init = dict(DEFAULT_INIT)
+        self.flags = 0x0002
+        self.watch = (0, 0)
+        self.sync = 0
+        self.expect = []          # list of raw tokens
+        self.shots = []           # [(name, [(x, y, (r,g,b))...])]
+        self.codeaddr = 0
+        self.bootpatch = []       # [(address, bytes)] applied to the boot sector of this snippet's image
+        self.keys = []            # scancodes (hex tokens) the runner sends at this snippet's sync
+        self.spk = []             # expected speaker events [(event, args or None)] in order
+        self.crashat = None       # expected first dword of the crash line (mode crash)
+        self.serial = []          # strings that must appear in the serial stream
+        self.group = ""           # which run: 'main' or a special name
+        self.mode = "run"         # 'run' | 'crash' | 'hang'  (expected outcome of a special snippet)
+
+    def parse_expect(self):
+        regs, mem, fl = {}, {}, None
+        for tok in self.expect:
+            k, v = tok.split("=", 1)
+            v = v.replace("@CODE", ("0x%X" if v.startswith("$") else "%X") % self.codeaddr)
+            alts = []
+            for a in v.split("|"):
+                if a == "*":
+                    alts = "*"
+                    break
+                m = re.fullmatch(r"(\$[^/]*|[0-9A-Fa-f]+)(?:/([0-9A-Fa-f]+))?", a)
+                if not m:
+                    raise ValueError("%s: bad expectation %r" % (self.name, tok))
+                val = evalval(m.group(1))
+                mask = int(m.group(2), 16) if m.group(2) else 0xFFFFFFFF
+                alts.append((val & mask, mask))
+            if k in REGS or k == "ESP":
+                regs[k] = alts
+            elif k == "FL":
+                fl = alts
+            elif k.startswith("["):
+                mem[int(k[1:-1], 16)] = alts
+            else:
+                raise ValueError("%s: unknown expectation key %r" % (self.name, k))
+        return regs, mem, fl
+
+
+def parse_snip_file(path, snips, places):
+    cur = None
+    with open(path) as f:
+        for ln, line in enumerate(f, 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            word, _, rest = line.partition(" ")
+            rest = rest.strip()
+            where = "%s:%d" % (os.path.basename(path), ln)
+            if word == "place":
+                addr, _, hx = rest.partition(" ")
+                places.append((int(addr, 16), hexbytes(hx), where))
+            elif word == "snippet":
+                cur = Snip(rest, where)
+                cur.group = "main"
+            elif word == "end":
+                snips.append(cur)
+                cur = None
+            elif cur is None:
+                raise ValueError("%s: %r outside a snippet" % (where, line))
+            elif word == "ids":
+                cur.ids += rest.split()
+            elif word == "hex":
+                cur.code += hexbytes(rest)
+            elif word == "fill":
+                n, b = rest.split()
+                cur.code += hexbytes(b) * int(n)
+            elif word == "init":
+                for t in rest.split():
+                    k, v = t.split("=")
+                    cur.init[k] = evalval(v)
+            elif word == "flags":
+                cur.flags = int(rest, 16)
+            elif word == "watch":
+                a, c = rest.split()
+                cur.watch = (int(a, 16), int(c))
+            elif word == "sync":
+                cur.sync = int(rest)
+            elif word == "expect":
+                cur.expect += rest.split()
+            elif word == "bootpatch":
+                a, _, hx = rest.partition(" ")
+                cur.bootpatch.append((int(a, 16), hexbytes(hx)))
+            elif word == "keys":
+                cur.keys += rest.split()
+            elif word == "spk":
+                t = rest.split()
+                cur.spk.append((t[0], [int(x) for x in t[1:]] if len(t) > 1 else None))
+            elif word == "crashat":
+                cur.crashat = rest
+            elif word == "serial":
+                cur.serial.append(rest.encode().decode("unicode_escape"))
+            elif word == "group":
+                cur.group = rest
+            elif word == "mode":
+                cur.mode = rest
+            elif word == "pixel":
+                # pixel NAME x y r g b   (checked in the screenshot taken at this snippet's sync)
+                n, x, y, r, g, b = rest.split()
+                cur.shots.append((n, int(x), int(y), (int(r), int(g), int(b))))
+            else:
+                raise ValueError("%s: unknown directive %r" % (where, word))
+
+
+def load_all():
+    snips, places = [], []
+    for fn in sorted(os.listdir(SNIPDIR)):
+        if fn.endswith(".snip"):
+            parse_snip_file(os.path.join(SNIPDIR, fn), snips, places)
+    names = {}
+    for s in snips:
+        if s.name in names:
+            raise ValueError("duplicate snippet name %s (%s, %s)" % (s.name, names[s.name], s.src))
+        names[s.name] = s.src
+    return snips, places
+
+
+def read_hexfile(name):
+    with open(os.path.join(RC, name)) as f:
+        return hexbytes(" ".join(l.split("#", 1)[0] for l in f.read().split("\n")))
+
+
+def build_image(active, places, path, extra_places=()):
+    """Place bytes at addresses: boot sector, driver, probe bytes, records. Returns record table (code addrs)."""
+    low = bytearray([0xCC]) * LOW_SIZE
+    boot = read_hexfile("boot.hex")
+    if len(boot) > 510:
+        raise ValueError("boot sector too long")
+    low[0:len(boot)] = boot
+    for i in range(len(boot), 510):
+        low[i] = 0
+    low[510] = 0x55
+    low[511] = 0xAA
+    for s_ in active:
+        for a_, b_ in s_.bootpatch:
+            if not (LOW_BASE <= a_ and a_ + len(b_) <= LOW_BASE + len(boot)):
+                raise ValueError("%s: bootpatch outside the boot sector" % s_.src)
+            low[a_ - LOW_BASE:a_ - LOW_BASE + len(b_)] = b_
+    drv = read_hexfile("driver.hex")
+    o = DRIVER - LOW_BASE
+    low[o:o + len(drv)] = drv
+    r16 = read_hexfile("r16.hex")
+    o = 0x7E40 - LOW_BASE
+    low[o:o + len(r16)] = r16
+    used = [(0x7C00, 0x7C00 + len(boot), "boot"), (DRIVER, DRIVER + len(drv), "driver"), (0x7E40, 0x7E40 + len(r16), "r16")]
+    r16b = read_hexfile("r16b.hex")
+    o = R16B - LOW_BASE
+    low[o:o + len(r16b)] = r16b
+    used.append((R16B, R16B + len(r16b), "r16b"))
+    for addr, data, where in list(places) + list(extra_places):
+        o = addr - LOW_BASE
+        if o < 0 or o + len(data) > LOW_SIZE:
+            raise ValueError("%s: place %#x outside the low image" % (where, addr))
+        for lo, hi, w in used:
+            if addr < hi and addr + len(data) > lo:
+                raise ValueError("%s: place %#x..%#x overlaps %s" % (where, addr, addr + len(data), w))
+        used.append((addr, addr + len(data), where))
+        low[o:o + len(data)] = data
+    extra = bytearray()
+    codeaddr = []
+    for s in active:
+        rec = bytearray()
+        body = s.code
+        size = 48 + len(body)
+        size = (size + 15) & ~15
+        rec += le32(size) + le32(s.flags) + le32(s.watch[0]) + le32(s.watch[1])
+        for r in REGS:
+            rec += le32(s.init[r])
+        rec += le32(s.sync) + le32(0)          # +40 sync number (0 = none), +44 reserved; code at +48
+        codeaddr.append(EXTRA_BASE + len(extra) + 48)
+        s.codeaddr = codeaddr[-1]
+        rec += body
+        while len(rec) < size:
+            rec.append(0xCC)
+        extra += rec
+    extra += le32(0)
+    if len(extra) > EXTRA_SIZE:
+        raise ValueError("too many snippets for the image (%d bytes)" % len(extra))
+    extra += bytes(EXTRA_SIZE - len(extra))
+    with open(path, "wb") as f:
+        f.write(bytes(low) + bytes(extra))
+    return codeaddr
+
+
+def run_image(img, plan, outdir, timeout_ms):
+    os.makedirs(outdir, exist_ok=True)
+    planp = os.path.join(outdir, "plan.json")
+    plan = dict(plan)
+    plan["timeout_ms"] = timeout_ms
+    with open(planp, "w") as f:
+        json.dump(plan, f)
+    p = subprocess.run([RUN, img, "--plan", planp, "--out", outdir], capture_output=True, text=True)
+    with open(os.path.join(outdir, "result.json")) as f:
+        return json.load(f)
+
+
+def parse_lines(text):
+    """-> (result rows {idx: (regs.., fl, esp, watch[])}, crash line or None, saw_halt)"""
+    rows = {}
+    crash = None
+    halt = False
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if line == "HALT":
+            halt = True
+            continue
+        m = re.search(r"X((?: [0-9A-F]{8}){4})$", line)
+        if m:
+            crash = [int(x, 16) for x in m.group(1).split()]
+            continue
+        toks = line.split(" ")
+        if len(toks) >= 9 and all(re.fullmatch(r"[0-9A-F]{8}", t) for t in toks):
+            v = [int(t, 16) for t in toks]
+            rows[v[0]] = {"EAX": v[1], "EBX": v[2], "ECX": v[3], "EDX": v[4], "ESI": v[5], "EDI": v[6],
+                          "FL": v[7], "ESP": v[8], "W": v[9:]}
+    return rows, crash, halt
+
+
+def check(s, row):
+    """-> list of difference strings"""
+    regs, mem, fl = s.parse_expect()
+    diffs = []
+
+    def alts_text(alts):
+        return "|".join("%08X" % v if m == 0xFFFFFFFF else "%08X/%08X" % (v, m) for v, m in alts)
+    for r in REGS + ["ESP"]:
+        exp = regs.get(r)
+        if exp == "*":
+            continue
+        if exp is None:
+            exp = [(s.init[r] if r != "ESP" else ESP_TOP, 0xFFFFFFFF)]
+        if not any((row[r] & m) == v for v, m in exp):
+            diffs.append("%s got %08X expected %s" % (r, row[r], alts_text(exp)))
+    if fl != "*":
+        if fl is None:
+            fl = [(s.flags & FLAGMASK, FLAGMASK)]
+        if not any((row["FL"] & m) == v for v, m in fl):
+            diffs.append("FL got %04X expected %s" % (row["FL"], alts_text(fl)))
+    wa, wc = s.watch
+    for i in range(wc):
+        a = wa + 4 * i
+        exp = mem.get(a)
+        if exp == "*":
+            continue
+        if exp is None:
+            pv = pattern_dword(a)
+            if pv is None:
+                diffs.append("[%X] watched without an expectation" % a)
+                continue
+            exp = [(pv, 0xFFFFFFFF)]
+        got = row["W"][i] if i < len(row["W"]) else None
+        if got is None or not any((got & m) == v for v, m in exp):
+            diffs.append("[%X] got %s expected %s" % (a, "%08X" % got if got is not None else "-", alts_text(exp)))
+    for a in mem:
+        if not (wa <= a < wa + 4 * wc):
+            diffs.append("[%X] expected but not watched" % a)
+    return diffs
+
+
+def make_plan(snips, idle=None):
+    plan = {"stop": {"text": "HALT\n", "extra_ms": 50}, "expect_crash": False, "syncs": {}}
+    if idle:
+        plan["idle_ms"] = idle
+    for s in snips:
+        if s.sync:
+            steps = []
+            if s.keys:
+                steps += [{"keys": s.keys}, {"wait_ms": 150}]
+            if s.shots:
+                steps.append({"screenshot": "shot%d" % s.sync})
+            plan["syncs"][str(s.sync)] = steps
+    return plan
+
+
+def extra_checks(s, res, d):
+    """serial strings and speaker events of a finished run -> list of differences"""
+    diffs = []
+    for t in s.serial:
+        if t not in res["serial_text"]:
+            diffs.append("serial text %r not seen" % t)
+    if s.spk:
+        evs = [(e["event"], e.get("args")) for e in res["speaker"]]
+        pos = 0
+        for ev, args in s.spk:
+            while pos < len(evs) and not (evs[pos][0] == ev and (args is None or evs[pos][1] == args)):
+                pos += 1
+            if pos >= len(evs):
+                diffs.append("speaker event %s %s not seen (events: %s)" % (ev, args, evs))
+                break
+            pos += 1
+    return diffs
+
+
+def run_single(s, places, outroot, verbose):
+    """One snippet alone in its own image (special groups). -> (status, diffs)"""
+    d = os.path.join(outroot, "single-" + s.name)
+    os.makedirs(d, exist_ok=True)
+    img = os.path.join(d, "ref.img")
+    build_image([s], places, img)
+    res = run_image(img, make_plan([s], idle=2500), d, 30000)
+    rows, crash, halt = parse_lines(res["serial_text"])
+    if s.mode == "crash":
+        if not crash:
+            return "DIFF", ["expected a crash, got status %s (%s)" % (res["status"], res["reason"])]
+        want = evalval(s.crashat.replace("@CODE", "0x%X" % s.codeaddr)) if s.crashat.startswith("$") else int(s.crashat.replace("@CODE", "%X" % s.codeaddr), 16)
+        if crash[0] != want:
+            return "DIFF", ["crash line first dword %08X, expected %08X (crash %s)" % (crash[0], want, " ".join("%08X" % x for x in crash))]
+        return "ok", []
+    if s.mode == "hang":
+        if crash or res["status"] != "hang":
+            return "DIFF", ["expected a hang, got status %s (%s) crash %s" % (res["status"], res["reason"], crash)]
+        return "ok", []
+    if 0 not in rows:
+        why = ("CRASH " + " ".join("%08X" % x for x in crash)) if crash else "no result line (status %s: %s)" % (res["status"], res["reason"])
+        return ("CRASH" if crash else "HANG"), [why]
+    diffs = check(s, rows[0])
+    if s.shots and s.sync:
+        diffs += check_shots(s, d)
+    diffs += extra_checks(s, res, d)
+    return ("ok" if not diffs else "DIFF"), diffs
+
+
+def rec_size(s):
+    return (48 + len(s.code) + 15) & ~15
+
+
+def take_batch(active, maxn=None):
+    """The longest prefix of the snippets whose records fit the extra-track area (at most maxn of them)."""
+    total, n = 16, 0
+    for s in active:
+        if total + rec_size(s) > EXTRA_SIZE or (maxn and n >= maxn):
+            break
+        total += rec_size(s)
+        n += 1
+    return active[:max(n, 1)]
+
+
+def run_group(group, snips, places, outroot, verbose):
+    """Run the snippets of one group in batches, restarting after crashes and hangs. -> {name: (status, detail)}"""
+    results = {}
+    active = list(snips)
+    runno = 0
+    maxn = None
+    while active:
+        runno += 1
+        batch = take_batch(active, maxn)
+        rest = active[len(batch):]
+        d = os.path.join(outroot, "%s-run%d" % (group, runno))
+        os.makedirs(d, exist_ok=True)
+        img = os.path.join(d, "ref.img")
+        build_image(batch, places, img)
+        plan = make_plan(batch)
+        res = run_image(img, plan, d, 30000)
+        if "serial_text" not in res:
+            # the browser page died (no serial output at all): halve the batch and retry, a single snippet is reported as an error
+            if len(batch) > 1:
+                maxn = max(1, len(batch) // 2)
+                continue
+            results[batch[0].name] = ("ERROR", ["the run produced no serial output: %s" % res.get("reason")])
+            active = rest
+            maxn = None
+            continue
+        rows, crash, halt = parse_lines(res["serial_text"])
+        n = len(rows)
+        if verbose:
+            print("  [%s run %d] %d snippets, %d result lines, status %s" % (group, runno, len(batch), n, res["status"]))
+        for i, s in enumerate(batch):
+            if i in rows:
+                diffs = check(s, rows[i])
+                if s.shots and s.sync:
+                    diffs += check_shots(s, d)
+                diffs += extra_checks(s, res, d)
+                results[s.name] = ("ok" if not diffs else "DIFF", diffs)
+        if res["status"] == "ok" and halt:
+            active = rest
+            continue
+        # a crash or hang: the snippet after the last printed line is the culprit
+        if n >= len(batch):
+            for s in batch:
+                if s.name not in results:
+                    results[s.name] = ("ERROR", ["run status %s: %s" % (res["status"], res["reason"])])
+            active = rest
+            continue
+        bad = batch[n]
+        why = ("CRASH " + " ".join("%08X" % x for x in crash)) if crash else "HANG (%s)" % res["reason"]
+        results[bad.name] = ("CRASH" if crash else "HANG", [why])
+        active = batch[n + 1:] + rest
+        if runno > 400:
+            for s in active:
+                results[s.name] = ("ERROR", ["too many restarts"])
+            break
+    return results
+
+
+def check_shots(s, d):
+    diffs = []
+    path = os.path.join(d, "shot%d.rgb" % s.sync)
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        return ["no screenshot for sync %d" % s.sync]
+    for n, x, y, rgb in s.shots:
+        o = (y * 320 + x) * 3
+        got = tuple(data[o:o + 3])
+        if got != rgb:
+            diffs.append("pixel %s (%d,%d) got %s expected %s" % (n, x, y, got, rgb))
+    return diffs
+
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Card text: tables copied cell by cell, formula checks, DESIGN.md facts. Text handling only: no instruction is
+# encoded or decoded here. The bytes of the "ready-made" tables are pasted from the card text unchanged.
+# ---------------------------------------------------------------------------------------------------------------
+CARD = os.environ.get("REFCHECK_CARD", os.path.join(ROOT, "cards", "REFERENCE.md"))
+DESIGN = os.path.join(ROOT, "DESIGN.md")
+GEN_FILE = os.path.join(SNIPDIR, "10-tables.snip")
+REGNAMES = ["EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI"]
+GPR6 = [0, 1, 2, 3, 6, 7]
+
+
+def card_lines():
+    with open(CARD) as f:
+        return f.read().split("\n")
+
+
+def clean(c):
+    return c.strip().replace("`", "").replace("**", "").strip()
+
+
+def row_cells(line):
+    return [clean(c) for c in line.strip().strip("|").split("|")]
+
+
+def table_after(lines, pred, start=0):
+    """First markdown table whose preceding line index satisfies pred(line) (searching from start); -> rows (list of cells)."""
+    for i in range(start, len(lines)):
+        if pred(lines[i]):
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("|"):
+                j += 1
+            rows = []
+            while j < len(lines) and lines[j].startswith("|"):
+                rows.append(row_cells(lines[j]))
+                j += 1
+            return [r for r in rows if not all(set(c) <= set("-: ") for c in r)], i
+    raise ValueError("table not found")
+
+
+def rows_with_id(lines, prefix):
+    out = []
+    for ln in lines:
+        if ln.startswith("| " + prefix):
+            out.append(row_cells(ln))
+    return out
+
+
+def parse_design():
+    with open(DESIGN) as f:
+        text = f.read()
+    d = {"modules": {}, "globals": {}, "scan": {}, "stubs": {}}
+    for ln in text.split("\n"):
+        m = re.match(r"\| (M\d\d|T01|D01) \| ([A-Z_0-9]+)[^|]*\| (0x[0-9A-F]+) \| [^|]*\| ([^|]*)\|", ln)
+        if m:
+            name, slot, ent = m.group(2), int(m.group(3), 16), m.group(4)
+            entries = {}
+            for em in re.finditer(r"\+(\d+)(?: ([A-Z_0-9]+))?", ent):
+                entries[em.group(2) or name] = int(em.group(1))
+            d["modules"][name] = (slot, entries)
+        m = re.match(r"\| (0x[0-9A-F]{4}) \| ([A-Z_]+)(?:\[128\])? ", ln)
+        if m:
+            d["globals"][m.group(2)] = int(m.group(1), 16)
+        m = re.match(r"\| (SYS|PRESENT|TEXT|SOUND) \| \d: (0x[0-9A-F]+)–(0x[0-9A-F]+) \| (0x[0-9A-F]+) \|", ln)
+        if m:
+            d["stubs"][m.group(1)] = (int(m.group(2), 16), int(m.group(4), 16))
+    sc = re.search(r"Scancodes \(set 1\): ([^\n]*)", text)
+    for m in re.finditer(r"([A-Za-z]+) 0x([0-9A-F]+)", sc.group(1)):
+        d["scan"][m.group(1)] = int(m.group(2), 16)
+    d["text"] = text
+    return d
+
+
+def addr_of(card_cell):
+    return int(card_cell.replace("0x", ""), 16)
+
+
+def le_text(v):
+    return " ".join("%02X" % ((v >> (8 * k)) & 255) for k in range(4))
+
+
+def design_tables(d):
+    """Names of section 7 and 8 -> address, read from DESIGN.md text (memory map rows and the TEX formula)."""
+    t = {}
+    for ln in d["text"].split("\n"):
+        m = re.match(r"\| (0x[0-9A-F]+)(?:–0x[0-9A-F]+)? \| [^|]* \| ([^|]*)\|", ln)
+        if not m:
+            continue
+        a, what = int(m.group(1), 16), m.group(2)
+        for nm in ("MAP", "CAMX", "SIN", "SHADE", "BACKBUF", "IDT", "GLOBALS"):
+            if what.strip().startswith(nm):
+                t[nm] = a
+        if what.strip().startswith("VGA screen"):
+            t["VGA"] = a
+        if "fixture data" in what:
+            t["FIXTURE"] = a
+        if "test descriptor" in what:
+            t["DESCRIPTOR"] = a
+    tex = re.search(r"texture n \(1–7\) at (0x[0-9A-F]+) \+ n×(0x[0-9A-F]+)", d["text"])
+    for n in range(1, 8):
+        t["TEX%d" % n] = int(tex.group(1), 16) + n * int(tex.group(2), 16)
+    t["LEVEL"] = d["modules"]["LEVEL"][0]
+    t["KEYS"] = d["globals"]["KEYS"]
+    t["KEYS_HIT"] = d["globals"]["KEYS_HIT"]
+    st = re.search(r"ESP starts at (0x[0-9A-F]+)", d["text"])
+    t["STACK_TOP"] = int(st.group(1), 16)
+    return t
+
+
+def parity_even(b):
+    return bin(b & 0xFF).count("1") % 2 == 0
+
+
+def grid_check(res, ident, rows, expect, label, rowkeys=None, colkeys=None):
+    """Compare every cell rows[1:][1:] with expect(r, c) (hex byte string or None to skip)."""
+    bad = 0
+    n = 0
+    for ri, row in enumerate(rows[1:]):
+        for ci, cell in enumerate(row[1:]):
+            e = expect(ri, ci)
+            if e is None:
+                continue
+            n += 1
+            if cell.upper() != e:
+                bad += 1
+                res.append((ident, False, "%s cell (%d,%d) is %r, formula gives %s" % (label, ri, ci, cell, e)))
+    res.append((ident, bad == 0, "%s: %d cells checked against the formula" % (label, n)))
+
+
+def text_checks():
+    """Formula and consistency checks on the card text. -> list of (id, ok, message)"""
+    L = card_lines()
+    d = parse_design()
+    res = []
+    X = lambda v: "%02X" % (v & 255)
+
+    # R-USE-LE examples
+    ex = {0x1020: "20 10 00 00", 320: "40 01 00 00", -1: "FF FF FF FF", 0x20000: "00 00 02 00", 0x00012345: "45 23 01 00"}
+    ok = all(le_text(k) == v for k, v in ex.items())
+    line = [x for x in L if x.startswith("| R-USE-LE")][0]
+    ok = ok and all(("`" + v + "`") in line for v in ex.values())
+    res.append(("R-USE-LE", ok, "little-endian examples agree with the arithmetic"))
+    ok = all(("`%s`" % le_text(0x109C)[:5]) in "".join(L) for _ in [0])
+    res.append(("R-USE-NOTATION", "`<addr32>` 4 address bytes" in "\n".join(L), "placeholder list present"))
+
+    # section 2.1
+    rows, _ = table_after(L, lambda l: l.startswith("R-RR-TABLE"))
+    grid_check(res, "R-RR-TABLE", rows, lambda r, c: X(0xC0 + 8 * r + c), "R-RR-TABLE")
+    rows, _ = table_after(L, lambda l: l.startswith("Byte registers (only AL CL DL BL"))
+    grid_check(res, "R-RR-TABLE", rows, lambda r, c: X(0xC0 + 8 * r + c), "byte register table")
+    # section 2.2
+    rows, _ = table_after(L, lambda l: l.startswith("R-MEM-MODRM"))
+    bad = 0
+    for r in rows[1:]:
+        R = int(r[0])
+        for col, base in ((2, 0x05), (3, 0x04), (4, 0x84)):
+            if r[col] != X(base + 8 * R):
+                bad += 1
+                res.append(("R-MEM-MODRM", False, "R=%d column %d is %s, formula gives %s" % (R, col, r[col], X(base + 8 * R))))
+    res.append(("R-MEM-MODRM", bad == 0, "R-MEM-MODRM: 24 cells checked"))
+    rows, _ = table_after(L, lambda l: l.startswith("R-MEM-DISP"))
+    bad = 0
+    for r in rows[1:]:
+        R = int(r[0].split()[0])
+        for ci, base in enumerate(GPR6):
+            exp = "%s / %s" % (X(0x80 + 8 * R + base), X(8 * R + base))
+            if r[1 + ci] != exp:
+                bad += 1
+                res.append(("R-MEM-DISP", False, "R=%d base %d is %r, formula gives %s" % (R, base, r[1 + ci], exp)))
+    res.append(("R-MEM-DISP", bad == 0, "R-MEM-DISP: 48 cells checked"))
+    rows, _ = table_after(L, lambda l: l.startswith("R-SIB-NOBASE"))
+    grid_check(res, "R-SIB-NOBASE", rows, lambda r, c: X(64 * c + 8 * GPR6[r] + 5), "R-SIB-NOBASE")
+    for sc, nm in enumerate(["x1", "x2", "x4", "x8"]):
+        rows, _ = table_after(L, lambda l, sc=sc: l.startswith("SIB bytes for scale x%d " % (1 << sc)))
+        grid_check(res, "R-SIB-BASE", rows, lambda r, c, sc=sc: X(64 * sc + 8 * GPR6[r] + GPR6[c]), "R-SIB-BASE scale %s" % nm)
+    # 2.3 R-ABS-REGS
+    rows, _ = table_after(L, lambda l: l.startswith("R-ABS-REGS"))
+    bad = 0
+    pref = [None, None, None, "8B", "89", "0F B6", "0F B7", "0F BE", "0F BF", "88", "8A", None]
+    for r in rows[1:]:
+        reg = REGNAMES.index(r[0])
+        if r[1] != X(5 + 8 * reg):
+            bad += 1
+            res.append(("R-ABS-REGS", False, "%s ModR/M is %s" % (r[0], r[1])))
+        for col in range(2, 10):
+            if r[col] == "-":
+                continue
+            exp = {2: "8B", 3: "89", 4: "0F B6", 5: "0F B7", 6: "0F BE", 7: "0F BF", 8: "88", 9: "8A"}[col] + " " + X(5 + 8 * reg)
+            if r[col] != exp:
+                bad += 1
+                res.append(("R-ABS-REGS", False, "%s column %d is %r, formula gives %s" % (r[0], col, r[col], exp)))
+    res.append(("R-ABS-REGS", bad == 0, "R-ABS-REGS checked"))
+    # 2.7 R-REGOP-TABLE
+    rows, _ = table_after(L, lambda l: l.startswith("R-REGOP-TABLE"))
+    bad = 0
+    for r in rows[1:]:
+        n = int(r[0])
+        exp = [REGNAMES[n], X(0x40 + n), X(0x48 + n), X(0x50 + n), X(0x58 + n), X(0xB8 + n)]
+        if r[1:7] != exp:
+            bad += 1
+            res.append(("R-REGOP-TABLE", False, "register %d row %r, formula gives %r" % (n, r[1:7], exp)))
+        if n < 4 or n > 5:
+            if n < 4 and r[7] != "%s %s" % (["AL", "CL", "DL", "BL"][n], X(0xB0 + n)):
+                bad += 1
+                res.append(("R-REGOP-TABLE", False, "mov r8 column of register %d is %r" % (n, r[7])))
+    res.append(("R-REGOP-TABLE", bad == 0, "R-REGOP-TABLE checked"))
+    # 2.7 R-ALU-IMM-TABLE
+    rows, _ = table_after(L, lambda l: l.startswith("R-ALU-IMM-TABLE"))
+    bad = 0
+    ops = ["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"]
+    for r in rows[1:]:
+        n = int(r[0][1])
+        if r[1] != ops[n]:
+            bad += 1
+            res.append(("R-ALU-IMM-TABLE", False, "/%d is %s, expected %s" % (n, r[1], ops[n])))
+        for reg in range(8):
+            if r[2 + reg] != X(0xC0 + 8 * n + reg):
+                bad += 1
+                res.append(("R-ALU-IMM-TABLE", False, "/%d %s is %s, formula gives %s" % (n, REGNAMES[reg], r[2 + reg], X(0xC0 + 8 * n + reg))))
+        if r[10] != X(5 + 8 * n):
+            bad += 1
+            res.append(("R-ALU-IMM-TABLE", False, "/%d absolute is %s" % (n, r[10])))
+    res.append(("R-ALU-IMM-TABLE", bad == 0, "R-ALU-IMM-TABLE: 80 cells checked"))
+    # 2.8 R-SHIFT-TABLE, 2.9 R-F7-TABLE
+    rows, _ = table_after(L, lambda l: l.startswith("R-SHIFT-TABLE"))
+    bad = 0
+    for r, n in zip(rows[1:], (4, 5, 7)):
+        for reg in range(8):
+            if r[1 + reg] != X(0xC0 + 8 * n + reg):
+                bad += 1
+                res.append(("R-SHIFT-TABLE", False, "%s %s is %s, formula gives %s" % (r[0], REGNAMES[reg], r[1 + reg], X(0xC0 + 8 * n + reg))))
+    res.append(("R-SHIFT-TABLE", bad == 0, "R-SHIFT-TABLE: 24 cells checked"))
+    rows, _ = table_after(L, lambda l: l.startswith("R-F7-TABLE"))
+    bad = 0
+    for r, n in zip(rows[1:], (2, 3, 4, 5, 6, 7)):
+        for reg in range(8):
+            if r[1 + reg] != X(0xC0 + 8 * n + reg):
+                bad += 1
+                res.append(("R-F7-TABLE", False, "%s %s is %s, formula gives %s" % (r[0], REGNAMES[reg], r[1 + reg], X(0xC0 + 8 * n + reg))))
+        if r[9] != X(5 + 8 * n):
+            bad += 1
+            res.append(("R-F7-TABLE", False, "%s absolute is %s" % (r[0], r[9])))
+    res.append(("R-F7-TABLE", bad == 0, "R-F7-TABLE: 54 cells checked"))
+    rows, _ = table_after(L, lambda l: l.startswith("**R-SHRD-TABLE"))
+    grid_check(res, "R-SHRD-TABLE", rows, lambda r, c: X(0xC0 + 8 * r + c), "R-SHRD-TABLE (row = source, column = destination)")
+    rows, _ = table_after(L, lambda l: l.startswith("R-MOVX-TABLE"))
+    grid_check(res, "R-MOVX-TABLE", rows, lambda r, c: X(0xC0 + 8 * r + c), "R-MOVX-TABLE")
+    # section 3
+    rows, _ = table_after(L, lambda l: l.startswith("R16-SEG-TABLE"))
+    segn = [0, 2, 3, 4, 5]
+    grid_check(res, "R16-SEG-TABLE", rows, lambda r, c: X(0xC0 + 8 * segn[r] + c), "R16-SEG-TABLE")
+    rows, _ = table_after(L, lambda l: l.startswith("R16-IMM-TABLE"))
+    bad = 0
+    for r in rows[1:]:
+        n = int(r[0])
+        if not (r[2].startswith(X(0xB8 + n) + " ") and r[4].startswith(X(0xB0 + n) + " ")):
+            bad += 1
+            res.append(("R16-IMM-TABLE", False, "register %d row %r" % (n, r)))
+    res.append(("R16-IMM-TABLE", bad == 0, "R16-IMM-TABLE: 16 cells checked"))
+    rows, _ = table_after(L, lambda l: l.startswith("R16-MEM-TABLE"))
+    bad = 0
+    for r in rows[1:]:
+        if r[4] != X(6 + 8 * int(r[0])):
+            bad += 1
+            res.append(("R16-MEM-TABLE", False, "R=%s ModR/M is %s" % (r[0], r[4])))
+    res.append(("R16-MEM-TABLE", bad == 0, "R16-MEM-TABLE: 8 cells checked"))
+    # section 4 jump tables
+    fwd, i0 = table_after(L, lambda l: l.startswith("FORWARD: distance"))
+    bwd, i1 = table_after(L, lambda l: l.startswith("BACKWARD: distance"))
+    bad = 0
+    nf = nb = 0
+    for r in fwd[1:]:
+        for u, cell in enumerate(r[1:]):
+            dist = int(r[0]) + u
+            if cell == "":
+                if dist <= 127:
+                    bad += 1
+                    res.append(("R-JTAB-TABLES", False, "forward %d missing" % dist))
+                continue
+            nf += 1
+            if cell != X(dist):
+                bad += 1
+                res.append(("R-JTAB-TABLES", False, "forward %d is %s, expected %s" % (dist, cell, X(dist))))
+    for r in bwd[1:]:
+        for u, cell in enumerate(r[1:]):
+            dist = int(r[0]) + u
+            if cell == "":
+                if dist <= 128:
+                    bad += 1
+                    res.append(("R-JTAB-TABLES", False, "backward %d missing" % dist))
+                continue
+            nb += 1
+            if cell != X(256 - dist):
+                bad += 1
+                res.append(("R-JTAB-TABLES", False, "backward %d is %s, expected %s" % (dist, cell, X(256 - dist))))
+    res.append(("R-JTAB-TABLES", bad == 0 and nf == 128 and nb == 129, "forward %d cells, backward %d cells checked" % (nf, nb)))
+    # R-JEX ruler example: addresses and offsets from the lengths in the listing
+    jex = [x for x in L if re.match(r"\s+\d+  0x84", x)]
+    offs, off = [], 0
+    ok = True
+    for x in jex:
+        m = re.match(r"\s+(\d+)  (0x[0-9A-F]+)\s+\+(\d+)  (.*)$", x)
+        if int(m.group(3)) != off or int(m.group(2), 16) != 0x8400 + off:
+            ok = False
+        off += len(m.group(4).split())
+    res.append(("R-JEX", ok, "R-JEX ruler rows: addresses and offsets follow from the byte counts"))
+    # 5 ASCII
+    i = [k for k, x in enumerate(L) if x.startswith("20 SP")][0]
+    bad = 0
+    n = 0
+    for x in L[i:i + 12]:
+        for m in re.finditer(r"([0-9A-F]{2}) (\S+)", x):
+            code, ch = int(m.group(1), 16), m.group(2)
+            if code < 0x20 or code > 0x7E:
+                continue
+            n += 1
+            want = "SP" if code == 0x20 else chr(code)
+            if ch != want:
+                bad += 1
+                res.append(("R-ASCII-NL", False, "%02X is %r, expected %r" % (code, ch, want)))
+    res.append(("R-ASCII-NL", bad == 0 and n == 95, "ASCII chart: %d characters checked" % n))
+    # strings
+    strs = {"R-STR-1": "CRYSTALS ", "R-STR-2": "/", "R-STR-3": "THE GATE IS OPEN", "R-STR-4": "CRYSTAL DEEP",
+            "R-STR-5": "PRESS ENTER", "R-STR-6": "ARROWS OR WASD, M = MAP", "R-STR-7": "YOU ESCAPED!"}
+    for r in rows_with_id(L, "R-STR-"):
+        want = strs[r[0]]
+        txt = r[1].strip('"')
+        by = " ".join("%02X" % b for b in want.encode("ascii") + b"\0")
+        ok = txt == want and r[2] == by and ("`" + want + "`") in d["text"]
+        res.append((r[0], ok, "text %r, bytes %s, found in DESIGN.md" % (txt, r[2]) + ("" if ok else " MISMATCH expected " + by)))
+    # R-USE-REGS
+    rows, _ = table_after(L, lambda l: l.startswith("R-USE-REGS"))
+    bad = 0
+    r16n = ["AX", "CX", "DX", "BX", "SP", "BP", "SI", "DI"]
+    r8n = ["AL", "CL", "DL", "BL", "AH", "CH", "DH", "BH"]
+    sgn = ["ES", "CS", "SS", "DS", "FS", "GS", "-", "-"]
+    for r in rows[1:]:
+        n = int(r[0])
+        ok = r[1] == REGNAMES[n] and r[2] == r16n[n] and r[3].split()[0] == r8n[n] and r[4] == sgn[n]
+        if not ok:
+            bad += 1
+            res.append(("R-USE-REGS", False, "row %d is %r" % (n, r)))
+    res.append(("R-USE-REGS", bad == 0, "R-USE-REGS: 8 rows checked against the register numbering"))
+    # section 1.1 to 1.6: address columns against DESIGN.md, byte columns against the address
+    T = design_tables(d)
+    nb = 0
+    bad = 0
+
+    def chk(ident, got, want, what):
+        nonlocal nb, bad
+        nb += 1
+        if got != want:
+            bad += 1
+            res.append((ident, False, "%s is %r, expected %r" % (what, got, want)))
+    for r in rows_with_id(L, "R-ENT-"):
+        ident, entry, addrc, regs, ab, call, jump = r
+        mod, _, en = entry.partition(".")
+        slot, entries = d["modules"][mod]
+        a = slot + (entries.get(en, 0) if len(entries) > 1 else 0)
+        chk(ident, addr_of(addrc), a, "address")
+        chk(ident, ab, le_text(a), "address bytes")
+        chk(ident, call, "BD %s FF D5" % le_text(a), "CALL")
+        chk(ident, jump, "BD %s FF E5" % le_text(a), "JUMP")
+    for r in rows_with_id(L, "R-STUB-"):
+        ident, mod, slotc, stubs, body, bodyb = r
+        sl, b0 = d["stubs"][mod]
+        chk(ident, addr_of(slotc), sl, "slot")
+        chk(ident, addr_of(body), b0, "first body")
+        chk(ident, bodyb, le_text(b0), "first body bytes")
+        slot, entries = d["modules"][mod]
+        want = "; ".join("+%d = %s.%s" % (o, mod, en) for en, o in sorted(entries.items(), key=lambda x: x[1]))
+        chk(ident, stubs, want, "stub list")
+        chk(ident, b0, sl + 8 * len(entries), "first body = slot + 8 x entries")
+    for r in rows_with_id(L, "R-GLB-"):
+        ident = r[0]
+        nm = r[1].split()[0]
+        a = d["globals"][nm]
+        chk(ident, addr_of(r[2]), a, "address")
+        chk(ident, r[3], le_text(a), "address bytes")
+        ab = r[3]
+        if len(r) == 8:
+            chk(ident, r[4:], ["A1 " + ab, "A3 " + ab, "C7 05 " + ab, "83 3D " + ab], "cells")
+        else:
+            chk(ident, r[4:], ["A0 " + ab, "A2 " + ab, "0F B6 05 " + ab, "C6 05 " + ab + " (then 1 byte)", "80 3D " + ab + " (then 1 byte)"], "cells")
+    for r in rows_with_id(L, "R-KEY-"):
+        ident, key, sc, kb, hb, ldk, ldh, clr, cmpk = r
+        sv = d["scan"][key]
+        chk(ident, int(sc, 16), sv, "scancode")
+        chk(ident, kb, le_text(T["KEYS"] + sv), "KEYS address bytes")
+        chk(ident, hb, le_text(T["KEYS_HIT"] + sv), "KEYS_HIT address bytes")
+        chk(ident, [ldk, ldh, clr, cmpk], ["A0 " + kb, "A0 " + hb, "C6 05 " + hb + " 00", "80 3D " + kb + " 00"], "cells")
+    for r in rows_with_id(L, "R-TBL-"):
+        ident, nm, addrc, ab, meax, mesi, medi, lde, ste, what = r
+        a = T[nm]
+        chk(ident, addr_of(addrc), a, "address")
+        chk(ident, ab, le_text(a), "address bytes")
+        chk(ident, [meax, mesi, medi, lde, ste], ["B8 " + ab, "BE " + ab, "BF " + ab, "A1 " + ab, "A3 " + ab], "cells")
+    for r in rows_with_id(L, "R-PORT-"):
+        if len(r) != 5:
+            continue
+        ident, port, use, movedx, io = r
+        p = int(port, 16)
+        chk(ident, movedx, "BA " + le_text(p), "mov edx")
+        want = "E4 %02X / E6 %02X" % (p, p) if p <= 0xFF else "- (port above FF: use DX)"
+        chk(ident, io, want, "in/out imm8 cells")
+    res.append(("R-ENT-*/R-STUB-*/R-GLB-*/R-KEY-*/R-TBL-*/R-PORT-*", bad == 0, "section 1 address columns and byte columns: %d cells checked against DESIGN.md and the address arithmetic" % nb))
+    return res
+
+
+
+def gen_tables():
+    """Write snippets/10-tables.snip from the card's ready-made tables (section 1) and the probe routines they call."""
+    L = card_lines()
+    d = parse_design()
+    T = design_tables(d)
+    out = ["# GENERATED by `tools/refcheck --gen-tables` from cards/REFERENCE.md section 1 and DESIGN.md. The card's cell bytes are pasted\n"
+           "# unchanged (not retyped); expectations come from DESIGN.md addresses and the memory pattern. Do not edit by hand.\n"]
+    places = []
+    names = set()
+
+    def snip(name, ids, hexs, expect, init=None, watch=None, flags=None):
+        assert name not in names, name
+        names.add(name)
+        out.append("snippet %s\nids %s\nhex %s\n" % (name, " ".join(ids), hexs))
+        if init:
+            out.append("init %s\n" % init)
+        if flags:
+            out.append("flags %s\n" % flags)
+        if watch:
+            out.append("watch %X %d\n" % watch)
+        out.append("expect %s\nend\n" % expect)
+
+    # --- entries (section 1.1) ---
+    ent = rows_with_id(L, "R-ENT-")
+    probe_at = {}
+    for r in ent:
+        ident, entry, addrcell, regs, abytes, call, jump = r
+        mod, _, en = entry.partition(".")
+        slot, entries = d["modules"][mod]
+        off = entries.get(en, entries.get(mod, 0)) if len(entries) > 1 else 0
+        if len(entries) > 1 and en not in entries:
+            raise ValueError("%s: entry %s not in DESIGN.md" % (ident, entry))
+        a = slot + off
+        probe_at[a] = (mod, len(entries))
+    # probes: single-entry modules at the slot; multi-entry modules get stubs and bodies
+    seen_mod = set()
+    seen_slot = set()
+    for r in ent:
+        mod = r[1].partition(".")[0]
+        slot, entries = d["modules"][mod]
+        if mod in seen_mod or slot in seen_slot:      # MAIN and TESTRUN share the slot 0x7E00
+            continue
+        seen_mod.add(mod)
+        seen_slot.add(slot)
+        if len(entries) <= 1:
+            places.append("place %X B8 %s C3" % (slot, le_text(slot)))
+        else:
+            sl, body0 = d["stubs"][mod]
+            assert sl == slot
+            for k, (en, o) in enumerate(sorted(entries.items(), key=lambda x: x[1])):
+                assert o == 8 * k
+                body = body0 + 16 * k
+                places.append("place %X BD %s FF E5 CC" % (slot + o, le_text(body)))
+                places.append("place %X B8 %s C3" % (body, le_text(slot + o)))
+    for r in ent:
+        ident, entry, addrcell, regs, abytes, call, jump = r
+        mod, _, en = entry.partition(".")
+        slot, entries = d["modules"][mod]
+        off = entries.get(en, 0) if len(entries) > 1 else 0
+        a = slot + off
+        tag = ident[2:].lower()
+        extra = ["R-STUB-" + mod, "R-CONV-STUB"] if len(entries) > 1 else []
+        snip("tbl-call-" + tag, [ident, "R-CONV-CALL", "R-CALL-SEQ"] + extra, call + " C3", "EAX=%X" % a)
+        snip("tbl-jump-" + tag, [ident, "R-CONV-JMP", "R-JMP-SEQ"] + extra, jump, "EAX=%X" % a)
+    out.append("\n".join(places) + "\n")
+    # --- stub rows (functional through the entry snippets; the first-body bytes are checked here) ---
+    for r in rows_with_id(L, "R-STUB-"):
+        ident, mod, slotc, stubs, body, bodyb = r
+        sl, b0 = d["stubs"][mod]
+        # every stub table is exercised by the entry calls of that module: the stubs placed above start at the card's first body
+        names_ = [x for x in out if x.startswith("snippet tbl-call-") and ("ent-%s-" % mod.lower()) in x]
+        assert names_
+    # --- globals (1.3) ---
+    gl = rows_with_id(L, "R-GLB-")
+    for r in gl:
+        ident = r[0]
+        nm = r[1].split()[0]
+        a = d["globals"][nm]
+        tag = ident[2:].lower()
+        if len(r) == 8:
+            _, _, addr, ab, ld, st, mi, cm = r
+            snip("tbl-ld-" + tag, [ident], ld + " C3", "EAX=%X" % pattern_dword(a))
+            snip("tbl-st-" + tag, [ident], "B8 EF BE AD DE " + st + " C3", "EAX=DEADBEEF [%X]=DEADBEEF" % a, watch=(a, 1))
+            snip("tbl-mi-" + tag, [ident], mi + " 78 56 34 12 C3", "[%X]=12345678" % a, watch=(a, 1))
+            fl = 0x80 | (4 if parity_even(a & 0xFF) else 0)
+            snip("tbl-cm-" + tag, [ident], cm + " 00 C3", "FL=%04X/08D5" % fl)
+        else:
+            _, _, addr, ab, ldal, stal, mz, mb, cb = r
+            bv = pat_byte(a)
+            snip("tbl-ldal-" + tag, [ident], ldal + " C3", "EAX=%08X" % (0x11111100 | bv))
+            snip("tbl-stal-" + tag, [ident], stal + " C3", "[%X]=%08X" % (a, (pattern_dword(a) & ~0xFF) | 0x11), watch=(a, 1))
+            snip("tbl-mz-" + tag, [ident], mz + " C3", "EAX=%X" % bv)
+            snip("tbl-mb-" + tag, [ident], mb.replace("(then 1 byte)", "").strip() + " 5A C3", "[%X]=%08X" % (a, (pattern_dword(a) & ~0xFF) | 0x5A), watch=(a, 1))
+            snip("tbl-cb-" + tag, [ident], cb.replace("(then 1 byte)", "").strip() + " %02X C3" % bv, "FL=0044/08D5")
+    # --- keys (1.4) ---
+    for r in rows_with_id(L, "R-KEY-"):
+        ident, key, sc, kb, hb, ldk, ldh, clr, cmpk = r
+        s = d["scan"][key]
+        tag = ident[2:].lower()
+        ka, ha = T["KEYS"] + s, T["KEYS_HIT"] + s
+        snip("tbl-key-ld-" + tag, [ident], ldk + " C3", "EAX=%08X" % (0x11111100 | pat_byte(ka)))
+        snip("tbl-key-ldh-" + tag, [ident], ldh + " C3", "EAX=%08X" % (0x11111100 | pat_byte(ha)))
+        w = pattern_dword(ha & ~3)
+        w &= ~(0xFF << (8 * (ha & 3)))
+        snip("tbl-key-clr-" + tag, [ident], clr + " C3", "[%X]=%08X" % (ha & ~3, w), watch=(ha & ~3, 1))
+        snip("tbl-key-cmp-" + tag, [ident], cmpk + " C3", "FL=%04X/08D5" % (0x80 * (pat_byte(ka) >> 7) | (4 if parity_even(pat_byte(ka)) else 0)))
+    # --- tables (1.5) ---
+    for r in rows_with_id(L, "R-TBL-"):
+        ident, nm, addrc, ab, meax, mesi, medi, lde, ste, what = r
+        a = T[nm]
+        tag = ident[2:].lower()
+        snip("tbl-ea-" + tag, [ident], meax + " " + mesi.replace("BE", "BE", 1) + " " + medi + " C3", "EAX=%X ESI=%X EDI=%X" % (a, a, a))
+        if nm == "IDT":
+            snip("tbl-ld-" + tag, [ident], lde + " 8B F8 B8 EF BE AD DE " + ste + " " + lde + " 8B D8 8B C7 " + ste + " C3",
+                 "EAX=* EDI=* EBX=DEADBEEF [%X]=* FL=*" % a, watch=(a, 1))
+            names.discard("tbl-ld-" + tag)
+            continue
+        snip("tbl-ld-" + tag, [ident], lde + " C3", "EAX=%X" % pattern_dword(a))
+        snip("tbl-st-" + tag, [ident], "B8 EF BE AD DE " + ste + " C3", "EAX=DEADBEEF [%X]=DEADBEEF" % a, watch=(a, 1))
+    # --- ports (1.6): the mov edx cells; the in/out cells are run in 11-ports.snip ---
+    for r in rows_with_id(L, "R-PORT-"):
+        if len(r) != 5:
+            continue
+        ident, port, use, movedx, io = r
+        p = int(port, 16)
+        snip("tbl-edx-" + ident[2:].lower(), [ident], movedx + " C3", "EDX=%X" % p)
+    # --- jump tables (section 4): every cell of both tables, run as a jump over a filler ---
+    fwd, _ = table_after(L, lambda l: l.startswith("FORWARD: distance"))
+    bwd, _ = table_after(L, lambda l: l.startswith("BACKWARD: distance"))
+    for r in fwd[1:]:
+        for u, cell in enumerate(r[1:]):
+            if cell == "":
+                continue
+            dist = int(r[0]) + u
+            out.append("snippet tbl-jf-%d\nids R-JTAB R-JTAB-TABLES R-JREL R-JMP-SHORT\nhex EB %s\nfill %d CC\nhex B8 22 00 00 00 C3\nexpect EAX=22\nend\n" % (dist, cell, dist))
+    for r in bwd[1:]:
+        for u, cell in enumerate(r[1:]):
+            dist = int(r[0]) + u
+            if cell == "" or dist < 3:
+                continue
+            out.append("snippet tbl-jb-%d\nids R-JTAB R-JTAB-TABLES R-JREL R-LOOP\nhex B9 02 00 00 00 40\nfill %d 90\nhex E2 %s C3\nexpect EAX=11111113 ECX=0 FL=*\nend\n" % (dist, dist - 3, cell))
+    with open(GEN_FILE, "w") as f:
+        f.write("".join(out))
+    return len(names)
+
+
+def example_check():
+    """Every backticked run of plain hex bytes in the card (examples) must occur as a byte sequence in some snippet,
+    r16.hex or a place directive. -> (total, [unmatched strings])"""
+    snips, places = load_all()
+    blob = b"".join(sn.code for sn in snips) + b"".join(d for _, d, _ in places) + read_hexfile("r16.hex") + read_hexfile("r16b.hex")
+    text = "\n".join(card_lines())
+    seen, miss = set(), []
+    for m in re.finditer(r"`((?:[0-9A-F]{2} ?)+)`", text):
+        t = m.group(1).strip()
+        if t in seen:
+            continue
+        seen.add(t)
+        if hexbytes(t) not in blob:
+            miss.append(t)
+    return len(seen), miss
+
+
+def coverage_report():
+    """Markdown table: for every id of the card, how many snippets name it and how many text checks cover it. -> (text, [uncovered ids])"""
+    text = "\n".join(card_lines())
+    m = re.search(r"(\d+) IDs: (.*)", text)
+    ids = re.findall(r"`([A-Z0-9_-]+)`", m.group(2))
+    if len(ids) != int(m.group(1)):
+        raise ValueError("card says %s ids, found %d" % (m.group(1), len(ids)))
+    snips, _ = load_all()
+    nsn, files = {}, {}
+    for s_ in snips:
+        for i in s_.ids:
+            nsn[i] = nsn.get(i, 0) + 1
+            files.setdefault(i, set()).add(os.path.basename(s_.src).split("-")[0])
+    ntx = {}
+    for i, ok, msg in text_checks():
+        for tok in re.findall(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9_]+)+", i):
+            ntx[tok] = ntx.get(tok, 0) + 1
+    unknown = sorted(set(nsn) - set(ids))
+    rows, unc = ["| id | snippets | files | text checks |", "|---|---|---|---|"], []
+    for i in ids:
+        if not nsn.get(i) and not ntx.get(i):
+            unc.append(i)
+        rows.append("| %s | %d | %s | %d |" % (i, nsn.get(i, 0), ",".join(sorted(files.get(i, []))) or "-", ntx.get(i, 0)))
+    if unknown:
+        rows.append("\nids named by snippets but not on the card: " + " ".join(unknown))
+    return "\n".join(rows), unc
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--only", help="comma-separated snippet names or prefixes")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--quiet", action="store_true", help="print only failures and the summary")
+    ap.add_argument("--gen-tables", action="store_true", help="regenerate snippets/10-tables.snip from the card text")
+    ap.add_argument("--examples", action="store_true", help="list card examples (plain hex in backticks) that no snippet contains")
+    ap.add_argument("--coverage", action="store_true", help="print the per-id coverage table (markdown) and the ids no snippet or text check names")
+    ap.add_argument("--text-checks", action="store_true", help="run the formula checks on the card text")
+    args = ap.parse_args()
+    if args.gen_tables:
+        print("generated %d snippets into %s" % (gen_tables(), GEN_FILE))
+        return 0
+    if args.coverage:
+        table, unc = coverage_report()
+        print(table)
+        print("\nnot named by any snippet or text check: %d: %s" % (len(unc), " ".join(unc)))
+        return 0
+    if args.examples:
+        n, miss = example_check()
+        for m in miss:
+            print("not run:", m)
+        print("card examples: %d, not found in any snippet: %d" % (n, len(miss)))
+        return 0
+    if args.text_checks:
+        res = text_checks()
+        fails = [x for x in res if not x[1]]
+        for i, ok, msg in res:
+            if not ok or not args.quiet:
+                print("%s %-18s %s" % ("ok  " if ok else "FAIL", i, msg))
+        print("text checks: %d, failing: %d" % (len(res), len(fails)))
+        return 1 if fails else 0
+    snips, places = load_all()
+    if args.only:
+        pref = args.only.split(",")
+        snips = [s for s in snips if any(s.name.startswith(p) for p in pref)]
+    out = os.path.join(SCRATCH, "work")
+    os.makedirs(out, exist_ok=True)
+    groups = {}
+    for s in snips:
+        groups.setdefault(s.group, []).append(s)
+    allres = {}
+    for g, sl in groups.items():
+        if g == "main":
+            allres.update(run_group(g, sl, places, out, args.verbose))
+        else:
+            for s in sl:
+                # the code address of a lone snippet is the first record of the image
+                s.codeaddr = EXTRA_BASE + 48
+                allres[s.name] = run_single(s, places, out, args.verbose)
+    bad = 0
+    byid = {}
+    for s in snips:
+        st, det = allres.get(s.name, ("NOTRUN", []))
+        if st == "ok":
+            if not args.quiet:
+                print("ok    %s" % s.name)
+        else:
+            bad += 1
+            print("%-5s %s: %s" % (st, s.name, "; ".join(det)))
+        for i in s.ids:
+            byid.setdefault(i, []).append(st)
+    print()
+    for i in sorted(byid):
+        sts = byid[i]
+        if any(x != "ok" for x in sts):
+            print("ID %-28s %d snippets, %d failing" % (i, len(sts), sum(1 for x in sts if x != "ok")))
+    print("snippets: %d, failing: %d, ids covered: %d" % (len(snips), bad, len(byid)))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

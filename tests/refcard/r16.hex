@@ -1,0 +1,108 @@
+# Real-mode test routine, called by boot.hex at 0x7E40 (call ax) before the switch to protected mode. Hand-typed.
+# Results go to 0x500..0x5FF (the dwords are dumped by the snippet r16-results in snippets/11-r16.snip).
+# DS = ES = SS = 0 and SP = 0x7BFE on entry; all are restored before the final C3.
+89 26 F0 05                              # mov [0x5F0], sp
+# --- R16-MOV-IMM16, R16-STORE-WORD, R16-STORE-AX, R16-LOAD-WORD (sp)
+B8 11 11  A3 00 05
+B9 22 22  89 0E 02 05
+BA 33 33  89 16 04 05
+BB 44 44  89 1E 06 05
+BC 55 55  89 26 08 05
+8B 26 F0 05
+BD 66 66  89 2E 0A 05
+BE 77 77  89 36 0C 05
+BF 88 88  89 3E 0E 05
+# --- R16-XOR, R16-MOV-IMM8 (all eight byte registers)
+33 C0  33 C9  33 D2  33 DB
+B0 41  B1 42  B2 43  B3 44  B4 45  B5 46  B6 47  B7 48
+A3 10 05  89 0E 12 05  89 16 14 05  89 1E 16 05
+# --- R16-STORE-BYTE (all eight), R16-LOAD-BYTE (all eight, permuted)
+88 06 20 05  88 0E 21 05  88 16 22 05  88 1E 23 05
+88 26 24 05  88 2E 25 05  88 36 26 05  88 3E 27 05
+8A 06 27 05  8A 0E 26 05  8A 16 25 05  8A 1E 24 05
+8A 26 23 05  8A 2E 22 05  8A 36 21 05  8A 3E 20 05
+A3 30 05  89 0E 32 05  89 16 34 05  89 1E 36 05
+# --- R16-LOAD-WORD (all but sp), R16-STORE-WORD
+8B 06 0E 05  8B 0E 0C 05  8B 16 0A 05  8B 1E 08 05
+8B 2E 06 05  8B 36 04 05  8B 3E 02 05
+89 06 40 05  89 0E 42 05  89 16 44 05  89 1E 46 05
+89 2E 48 05  89 36 4A 05  89 3E 4C 05
+# --- R16-LOAD-AX, R16-STORE-AX, R16-LOAD-AL, R16-STORE-AL
+A1 0C 05  A3 50 05
+B8 00 00  A0 0A 05  A2 52 05
+# --- R16-SEG-LOAD (ES FS GS from many registers), R16-STORE-SEG
+B8 61 00  8E C0  8C 06 60 05
+B9 62 00  8E E1  8C 26 62 05
+BA 63 00  8E EA  8C 2E 64 05
+BD 64 00  8E C5  8C 06 66 05
+BE 65 00  8E E6  8C 26 68 05
+BF 66 00  8E EF  8C 2E 6A 05
+BB 67 00  8E EB  8C 2E 6C 05
+8E E4  8C 26 6E 05
+33 C0  8E C0
+8C 0E 70 05  8C 1E 72 05  8C 16 74 05
+# --- R16-INT, R16-IN-DX, R16-OUT-DX
+B4 0F  CD 10  A3 78 05
+BA FD 03  EC  24 20  A2 7A 05
+BA F8 03  B0 4E  EE  B0 0A  EE
+# --- R16-JCC: five forms, three flag states, then a backward jump
+33 C9  33 D2  33 DB  33 F6  33 FF
+B0 03 3C 05 72 01 41
+B0 03 3C 05 73 01 42
+B0 03 3C 05 74 01 43
+B0 03 3C 05 75 01 46
+B0 03 3C 05 EB 01 47
+B0 05 3C 05 72 01 41
+B0 05 3C 05 73 01 42
+B0 05 3C 05 74 01 43
+B0 05 3C 05 75 01 46
+B0 05 3C 05 EB 01 47
+B0 07 3C 05 72 01 41
+B0 07 3C 05 73 01 42
+B0 07 3C 05 74 01 43
+B0 07 3C 05 75 01 46
+B0 07 3C 05 EB 01 47
+89 0E 80 05  89 16 82 05  89 1E 84 05  89 36 86 05  89 3E 88 05
+B9 03 00  33 D2  42  49  75 FC  89 16 8A 05
+# --- R16-OR-AL, R16-OR-AX-IMM8, R16-OR-AX-IMM16, R16-SAME (mov, inc, dec, push, pop, cld)
+33 C0  0C 01  0C 04  A3 90 05
+33 C0  83 C8 80  A3 92 05
+33 C0  0D 34 12  A3 94 05
+B8 77 66  8B D8  89 1E 96 05
+B8 00 10  40  48  48  A3 98 05
+B8 99 88  50  5B  89 1E 9A 05
+FC
+# --- R16-SEG-LOAD (DS from every register, value 0x50; the store through DS lands at 0x500 + offset)
+B9 50 00  B8 01 A1  8E D9  A3 A0 00  33 C0  8E D8
+BA 50 00  B8 02 A2  8E DA  A3 A2 00  33 C0  8E D8
+BB 50 00  B8 03 A3  8E DB  A3 A4 00  33 C0  8E D8
+BD 50 00  B8 04 A4  8E DD  A3 A6 00  33 C0  8E D8
+BE 50 00  B8 05 A5  8E DE  A3 A8 00  33 C0  8E D8
+BF 50 00  B8 06 A6  8E DF  A3 AA 00  33 C0  8E D8
+BC 50 00  B8 07 A7  8E DC  A3 AC 00  33 C0  8E D8  8B 26 F0 05
+B8 50 00  8E D8  B8 08 A8  A3 AE 00  33 C0  8E D8
+# --- R16-SEG-LOAD (SS from every register), R16-STORE-SEG
+B8 60 00  8E D0  8C 16 B0 05  33 C0  8E D0
+B9 61 00  8E D1  8C 16 B2 05  33 C9  8E D1
+BA 62 00  8E D2  8C 16 B4 05  33 D2  8E D2
+BB 63 00  8E D3  8C 16 B6 05  33 DB  8E D3
+BD 64 00  8E D5  8C 16 B8 05  33 ED  8E D5
+BE 65 00  8E D6  8C 16 BA 05  33 F6  8E D6
+BF 66 00  8E D7  8C 16 BC 05  33 FF  8E D7
+8E D4  8C 16 BE 05  33 C0  8E D0
+# --- R16-PFX-66, R16-PFX-67
+66 B8 78 56 34 12  66 A3 C0 05
+B8 21 43  66 A3 C4 05
+67 A1 C0 05 00 00  A3 C8 05
+# --- R16-MOV-EAX-CR0, R16-MOV-CR0-EAX (set bit 1, read back, restore)
+0F 20 C0  66 A3 D0 05
+0C 02  0F 22 C0  0F 20 C0  66 A3 D4 05
+66 A1 D0 05  0F 22 C0
+0F 20 C0  66 A3 D8 05
+# --- R16-LIDT: load a new IDT register, read it back with sidt (hand-typed probe, not on the card), restore it; R16-FARJMP in real mode (jumps to r16b.hex at 0x8B10, which ends with the return)
+0F 01 1E C8 81
+0F 01 0E E8 05
+0F 01 1E D0 81
+0F 01 0E F8 05
+EA 10 8B 00 00
+EB FE

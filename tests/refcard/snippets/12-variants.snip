@@ -1,0 +1,14 @@
+# Variants of the boot sector: the claim of R16-LGDT that the top byte of the 32-bit base is ignored by a 16-bit lgdt.
+# The GDT register image of boot.hex is at 0x7CBC (limit 7CBC-7CBD, base 7CBE-7CC1); the top base byte is at 0x7CC1.
+snippet r16lgdt-top-base-byte-ff
+ids R16-LGDT
+group variant
+bootpatch 7CC1 FF
+hex C3
+end
+snippet r16lgdt-top-base-byte-01
+ids R16-LGDT
+group variant
+bootpatch 7CC1 01
+hex C3
+end

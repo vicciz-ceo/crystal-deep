@@ -168,9 +168,9 @@ def b_tables():
     rows = []
     for name, a, note in items:
         rows.append(("R-TBL-%s" % name, name, "0x%05X" % a, le(a), "B8 " + le(a), "BE " + le(a), "BF " + le(a),
-                     "A1 " + le(a), note))
+                     "A1 " + le(a), "A3 " + le(a), note))
     return table(["ID", "Name", "Address", "Address bytes", "mov eax,addr", "mov esi,addr", "mov edi,addr",
-                  "mov eax,[addr] (first dword)", "What"], rows)
+                  "mov eax,[addr] (first dword)", "mov [addr],eax (first dword)", "What"], rows)
 
 
 PORTS = [(0x40, "PIT channel 0 data"), (0x42, "PIT channel 2 data (speaker)"), (0x43, "PIT command"),
@@ -492,12 +492,31 @@ Conventions of DESIGN.md section 6, restated:
 |---|---|---|
 | R-CONV-CALL | calls | Always `mov ebp, target` then `call ebp`: `BD t0 t1 t2 t3 FF D5`. Never `E8`. Entry addresses are in section 1.1. Return with `C3`. |
 | R-CONV-JMP | long jumps | `BD t0 t1 t2 t3 FF E5` (`mov ebp, target`, `jmp ebp`). For a long conditional jump, put a short jump with the opposite condition over it (R-LONGJCC). |
-| R-CONV-STUB | entry stubs | A module with several entries starts with 8-byte stubs `BD b0 b1 b2 b3 FF E5 CC` at slot+0, +8, +16, ... (b = address of that entry's body); the bodies follow the stub table (section 1.2). A one-entry module starts its code at slot+0. |
+| R-CONV-STUB | entry stubs | A module with several entries starts with 8-byte stubs `BD t0 t1 t2 t3 FF E5 CC` at slot+0, +8, +16, ... (t = address of that entry's body); the bodies follow the stub table (section 1.2). A one-entry module starts its code at slot+0. |
 | R-CONV-EBP | EBP | EBP belongs to the call and jump sequences. Never keep a value in it. |
 | R-CONV-REGS | registers | Any call may change EAX EBX ECX EDX ESI EDI EBP and the flags. ESP must come back unchanged. SYS functions preserve every register except EBP. Keep anything that must survive a call in memory. |
 | R-CONV-FLAGS | direction flag, x87 | Direction flag clear (`FC` cld) and x87 register stack empty on entry and on exit. |
 | R-CONV-PARAM | parameters | Parameters and results pass through the global variables (section 1.3) or the registers named in the module table. |
 | R-CONV-HEX | program files | Hex digits and whitespace only, one instruction per line, whole bytes. Unused bytes of a slot are `CC`. |
+
+Quick find (what to look up for a common job):
+
+| Job | Look at |
+|---|---|
+| zero a register, copy a register | `33 C0` R-XOR-RR; R-MOV-RR |
+| read or write a global | R-ABS-LOAD-EAX, R-ABS-STORE-EAX, R-ABS-LOAD, R-ABS-STORE; set it to a constant R-ABS-MOV-IMM32; add 1 R-ABS-INC; compare with a constant R-ABS-ALU-IMM8 |
+| one byte of a key table | R-ABS-LOAD-AL, R-ABS-MOVZX-B, R-ABS-ALU-IMM8-B, R-KEY-* |
+| table lookup `table[i]` | R-SIB0-LOAD (dword), R-SIB0-MOVZX-B (byte), R-SIB2-LOAD (base register + index) |
+| pixel at base + index | R-SIB2-STORE-B, R-SIB1-STORE-B, R-DISP-STORE-B |
+| 16.16 fixed-point product | R-IMUL1 or R-MUL (EDX:EAX), then R-SHRD-IMM |
+| divide | R-DIV with `33 D2` first; R-IDIV with R-CDQ first |
+| multiply or divide by a power of two | R-SHL-IMM, R-SHR-IMM, R-SAR-IMM |
+| count a loop | R-LOOP, or R-DEC and a backward Jcc (section 4) |
+| call or jump to a module | section 1.1, R-CALL-SEQ, R-JMP-SEQ |
+| fill or copy memory | R-REP-STOSD, R-REP-STOSB, R-REP-MOVSD |
+| signed or unsigned compare and jump | R-CMP-RR and the table R-JB ... R-JG (section 2.15) |
+| serial output, keyboard, DAC, PIT | section 1.6, R-PORT-DX, R-OUT-DX, R-IN-IMM, R-OUT-IMM |
+| float sine table | R-X87-* (section 2.14) |
 
 ## 1. Ready-made bytes (from tools/layout.py)
 

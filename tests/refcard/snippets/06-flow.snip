@@ -1,0 +1,158 @@
+# control flow: call/jump sequences, loop, long conditional jump, conditional jumps (signed against unsigned), the R-JEX worked example
+
+# probe routines (placed in the free end of the low image)
+place C000 B8 78 56 34 12 C3
+place C010 BB 99 00 00 00 C3
+place C020 BB 77 00 00 00 C3
+# R-JEX: the card's M04.hex example, placed unchanged
+place C100 33 C9 41 83 F9 0A 72 FA 85 C0 74 05 B8 01 00 00 00 C3
+
+snippet call-seq
+ids R-CALL-SEQ R-CALL-EBP R-RET R-CONV-CALL
+hex BD 00 C0 00 00 FF D5 C3
+expect EAX=12345678
+end
+snippet jmp-seq
+ids R-JMP-SEQ R-JMP-EBP R-CONV-JMP
+hex BD 10 C0 00 00 FF E5
+expect EBX=99
+end
+snippet call-seq-esp-balanced
+ids R-CALL-SEQ R-RET
+hex BD 00 C0 00 00 FF D5 BD 00 C0 00 00 FF D5 BD 00 C0 00 00 FF D5 C3
+expect EAX=12345678
+end
+snippet jmp-short-skip
+ids R-JMP-SHORT
+hex EB 05 B8 01 00 00 00 C3
+end
+snippet jmp-short-zero
+ids R-JMP-SHORT R-JREL
+hex EB 00 B8 01 00 00 00 C3
+expect EAX=1
+end
+snippet longjcc-not-taken
+ids R-LONGJCC
+hex 33 C0 75 07 BD 20 C0 00 00 FF E5 B8 01 00 00 00 C3
+expect EAX=0 EBX=77 FL=*
+end
+snippet longjcc-taken
+ids R-LONGJCC
+flags 0000
+hex 75 07 BD 20 C0 00 00 FF E5 B9 55 00 00 00 C3
+expect ECX=55
+end
+snippet longjcc-taken-true-cond
+ids R-LONGJCC
+flags 0040
+hex 74 07 BD 20 C0 00 00 FF E5 B9 55 00 00 00 C3
+expect ECX=55
+end
+snippet longjcc-eq-jump
+ids R-LONGJCC R-JE R-JNE
+flags 0040
+hex 75 07 BD 20 C0 00 00 FF E5 B9 55 00 00 00 C3
+expect EBX=77
+end
+snippet loop-5
+ids R-LOOP
+init ECX=5
+hex 40 E2 FD C3
+expect EAX=11111116 ECX=0 FL=*
+end
+snippet loop-1
+ids R-LOOP
+init ECX=1
+hex 40 E2 FD C3
+expect EAX=11111112 ECX=0 FL=*
+end
+snippet loop-flags-untouched
+ids R-LOOP
+flags 0045
+init ECX=1
+hex E2 00 C3
+expect ECX=0 FL=0045/08D5
+end
+snippet loop-flags-untouched-taken
+ids R-LOOP
+flags 0841
+init ECX=3
+hex 90 E2 FD C3
+expect ECX=0 FL=0841/08D5
+end
+snippet jex-count
+ids R-JEX R-JTAB R-JREL
+hex BD 00 C1 00 00 FF D5 C3
+expect EAX=1 ECX=A FL=*
+end
+snippet jex-je-taken
+ids R-JEX R-JTAB R-JE
+init EAX=0
+hex BD 00 C1 00 00 FF D5 C3
+expect EAX=0 ECX=A FL=*
+end
+
+# ---- the twelve conditional jumps after cmp A, B; each not-taken jump adds its bit to ECX (lea does not touch the flags) ----
+# bits: JB 1, JAE 2, JE 4, JNE 8, JBE 10, JA 20, JS 40, JNS 80, JL 100, JGE 200, JLE 400, JG 800. ECX = FFF - (taken bits)
+snippet jcc-5-3
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG R-JREL
+hex B8 05 00 00 00 3D 03 00 00 00 B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=5 ECX=555 FL=*
+end
+snippet jcc-3-5
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG
+hex B8 03 00 00 00 3D 05 00 00 00 B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=3 ECX=AA6 FL=*
+end
+snippet jcc-4-4
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG
+hex B8 04 00 00 00 3D 04 00 00 00 B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=4 ECX=969 FL=*
+end
+snippet jcc-m1-1
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG
+hex B8 FF FF FF FF 3D 01 00 00 00 B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=FFFFFFFF ECX=A95 FL=*
+end
+snippet jcc-1-m1
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG
+hex B8 01 00 00 00 3D FF FF FF FF B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=1 ECX=566 FL=*
+end
+snippet jcc-min-1
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG
+hex B8 00 00 00 80 3D 01 00 00 00 B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=80000000 ECX=A55 FL=*
+end
+snippet jcc-max-m1
+ids R-JB R-JAE R-JE R-JNE R-JBE R-JA R-JS R-JNS R-JL R-JGE R-JLE R-JG
+hex B8 FF FF FF 7F 3D FF FF FF FF B9 00 00 00 00 72 06 8D 89 01 00 00 00 73 06 8D 89 02 00 00 00 74 06 8D 89 04 00 00 00 75 06 8D 89 08 00 00 00 76 06 8D 89 10 00 00 00 77 06 8D 89 20 00 00 00 78 06 8D 89 40 00 00 00 79 06 8D 89 80 00 00 00 7C 06 8D 89 00 01 00 00 7D 06 8D 89 00 02 00 00 7E 06 8D 89 00 04 00 00 7F 06 8D 89 00 08 00 00 C3
+expect EAX=7FFFFFFF ECX=5A6 FL=*
+end
+snippet js-after-sub-result
+ids R-JS R-JNS
+hex B8 05 00 00 00 2D 07 00 00 00 78 05 B9 01 00 00 00 C3
+expect EAX=FFFFFFFE ECX=33333333 FL=*
+end
+snippet jns-after-test
+ids R-JNS R-TEST-RR R-JE
+hex 33 C9 B8 00 00 00 00 85 C0 74 05 B9 01 00 00 00 C3
+expect ECX=0 EAX=0 FL=*
+end
+snippet je-after-test-bit
+ids R-JE R-JNE R-TEST-AL-IMM
+hex A8 01 75 05 B9 01 00 00 00 C3
+expect FL=*
+end
+snippet je-after-test-bit-clear
+ids R-JE R-JNE R-TEST-AL-IMM
+init EAX=10
+hex A8 01 74 05 B9 01 00 00 00 C3
+expect FL=*
+end
+snippet jne-not-taken-test-clear
+ids R-JNE R-TEST-AL-IMM
+init EAX=10
+hex A8 01 75 05 B9 01 00 00 00 C3
+expect ECX=1 FL=*
+end

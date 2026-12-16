@@ -1,0 +1,787 @@
+# mov-immediate, ALU immediates, shifts, multiply/divide, shrd/shld, movzx/movsx registers (sections 2.7-2.10)
+
+snippet mov-imm32
+ids R-MOV-IMM32 R-REGOP-TABLE
+hex B8 01 00 00 A0 B9 02 00 00 A0 BA 03 00 00 A0 BB 04 00 00 A0 BE 05 00 00 A0 BF 06 00 00 A0 C3
+expect EAX=A0000001 ECX=A0000002 EDX=A0000003 EBX=A0000004 ESI=A0000005 EDI=A0000006
+end
+snippet mov-imm32-esp-ebp
+ids R-MOV-IMM32 R-REGOP-TABLE
+hex 8B F4 BC 00 F0 09 00 8B C4 8B E6 BD 78 56 34 12 8B CD C3
+expect ESI=9EFFC EAX=9F000 ECX=12345678
+end
+snippet mov-imm8
+ids R-MOV-IMM8 R-REGOP-TABLE
+hex B0 41 B1 42 B2 43 B3 44 C3
+expect EAX=11111141 ECX=33333342 EDX=44444443 EBX=22222244
+end
+
+# ---- 83 /n imm8 on all six registers ----
+snippet alu8-add
+ids R-ALU-IMM8 R-ADD-IMM8 R-ALU-IMM-TABLE
+hex 83 C0 05 83 C1 05 83 C2 05 83 C3 05 83 C6 05 83 C7 05 C3
+expect EAX=11111116 ECX=33333338 EDX=44444449 EBX=22222227 ESI=5555555A EDI=6666666B FL=*
+end
+snippet alu8-or
+ids R-ALU-IMM8 R-OR-IMM8 R-ALU-IMM-TABLE
+hex 83 C8 0F 83 C9 0F 83 CA 0F 83 CB 0F 83 CE 0F 83 CF 0F C3
+expect EAX=1111111F ECX=3333333F EDX=4444444F EBX=2222222F ESI=5555555F EDI=6666666F FL=*
+end
+snippet alu8-adc
+ids R-ALU-IMM8 R-ADC-IMM8 R-ALU-IMM-TABLE
+flags 0003
+hex 83 D0 05 83 D1 05 83 D2 05 83 D3 05 83 D6 05 83 D7 05 C3
+expect EAX=11111117 ECX=33333338 EDX=44444449 EBX=22222227 ESI=5555555A EDI=6666666B FL=*
+end
+snippet alu8-sbb
+ids R-ALU-IMM8 R-SBB-IMM8 R-ALU-IMM-TABLE
+flags 0003
+hex 83 D8 05 83 D9 05 83 DA 05 83 DB 05 83 DE 05 83 DF 05 C3
+expect EAX=1111110B ECX=3333332E EDX=4444443F EBX=2222221D ESI=55555550 EDI=66666661 FL=*
+end
+snippet alu8-and
+ids R-ALU-IMM8 R-AND-IMM8 R-ALU-IMM-TABLE
+hex 83 E0 3C 83 E1 3C 83 E2 3C 83 E3 3C 83 E6 3C 83 E7 3C C3
+expect EAX=10 ECX=30 EDX=4 EBX=20 ESI=14 EDI=24 FL=*
+end
+snippet alu8-sub
+ids R-ALU-IMM8 R-SUB-IMM8 R-ALU-IMM-TABLE
+hex 83 E8 05 83 E9 05 83 EA 05 83 EB 05 83 EE 05 83 EF 05 C3
+expect EAX=1111110C ECX=3333332E EDX=4444443F EBX=2222221D ESI=55555550 EDI=66666661 FL=*
+end
+snippet alu8-xor
+ids R-ALU-IMM8 R-XOR-IMM8 R-ALU-IMM-TABLE
+hex 83 F0 0F 83 F1 0F 83 F2 0F 83 F3 0F 83 F6 0F 83 F7 0F C3
+expect EAX=1111111E ECX=3333333C EDX=4444444B EBX=2222222D ESI=5555555A EDI=66666669 FL=*
+end
+snippet alu8-cmp-eax
+ids R-ALU-IMM8 R-CMP-IMM8 R-ALU-IMM-TABLE
+init EAX=7F
+hex 83 F8 7F C3
+expect FL=0044/08D5
+end
+snippet alu8-cmp-ecx
+ids R-ALU-IMM8 R-CMP-IMM8 R-ALU-IMM-TABLE
+init ECX=7F
+hex 83 F9 7F C3
+expect FL=0044/08D5
+end
+snippet alu8-cmp-edx
+ids R-ALU-IMM8 R-CMP-IMM8 R-ALU-IMM-TABLE
+init EDX=7F
+hex 83 FA 7F C3
+expect FL=0044/08D5
+end
+snippet alu8-cmp-ebx
+ids R-ALU-IMM8 R-CMP-IMM8 R-ALU-IMM-TABLE
+init EBX=7F
+hex 83 FB 7F C3
+expect FL=0044/08D5
+end
+snippet alu8-cmp-esi
+ids R-ALU-IMM8 R-CMP-IMM8 R-ALU-IMM-TABLE
+init ESI=7F
+hex 83 FE 7F C3
+expect FL=0044/08D5
+end
+snippet alu8-cmp-edi-signext
+ids R-ALU-IMM8 R-CMP-IMM8 R-ALU-IMM-TABLE R-WARN-IMM8
+init EDI=FFFFFFFF
+hex 83 FF FF C3
+expect FL=0044/08D5
+end
+snippet alu8-add-negative
+ids R-ALU-IMM8 R-WARN-IMM8
+hex 83 C0 FF C3
+expect EAX=11111110 FL=*
+end
+snippet alu8-and-ff-is-noop
+ids R-ALU-IMM8 R-WARN-IMM8
+hex 83 E0 FF C3
+expect FL=*
+end
+snippet alu32-and-ff-masks
+ids R-ALU-IMM32 R-WARN-IMM8
+hex 81 E0 FF 00 00 00 C3
+expect EAX=11 FL=*
+end
+
+# ---- 81 /n imm32 on all six registers ----
+snippet alu32-add
+ids R-ALU-IMM32 R-ADD-IMM32 R-ALU-IMM-TABLE
+hex 81 C0 34 12 00 00 81 C1 34 12 00 00 81 C2 34 12 00 00 81 C3 34 12 00 00 81 C6 34 12 00 00 81 C7 34 12 00 00 C3
+expect EAX=$0x11111111+0x1234 ECX=$0x33333333+0x1234 EDX=$0x44444444+0x1234 EBX=$0x22222222+0x1234 ESI=$0x55555555+0x1234 EDI=$0x66666666+0x1234 FL=*
+end
+snippet alu32-or
+ids R-ALU-IMM32 R-OR-IMM32 R-ALU-IMM-TABLE
+hex 81 C8 00 0F F0 00 81 C9 00 0F F0 00 81 CA 00 0F F0 00 81 CB 00 0F F0 00 81 CE 00 0F F0 00 81 CF 00 0F F0 00 C3
+expect EAX=11F11F11 ECX=33F33F33 EDX=44F44F44 EBX=22F22F22 ESI=55F55F55 EDI=66F66F66 FL=*
+end
+snippet alu32-adc
+ids R-ALU-IMM32 R-ADC-IMM32 R-ALU-IMM-TABLE
+flags 0003
+hex 81 D0 34 12 00 00 81 D1 34 12 00 00 81 D2 34 12 00 00 81 D3 34 12 00 00 81 D6 34 12 00 00 81 D7 34 12 00 00 C3
+expect EAX=$0x11111111+0x1234+1 ECX=$0x33333333+0x1234 EDX=$0x44444444+0x1234 EBX=$0x22222222+0x1234 ESI=$0x55555555+0x1234 EDI=$0x66666666+0x1234 FL=*
+end
+snippet alu32-sbb
+ids R-ALU-IMM32 R-SBB-IMM32 R-ALU-IMM-TABLE
+flags 0003
+hex 81 D8 34 12 00 00 81 D9 34 12 00 00 81 DA 34 12 00 00 81 DB 34 12 00 00 81 DE 34 12 00 00 81 DF 34 12 00 00 C3
+expect EAX=$0x11111111-0x1234-1 ECX=$0x33333333-0x1234 EDX=$0x44444444-0x1234 EBX=$0x22222222-0x1234 ESI=$0x55555555-0x1234 EDI=$0x66666666-0x1234 FL=*
+end
+snippet alu32-and
+ids R-ALU-IMM32 R-AND-IMM32 R-ALU-IMM-TABLE
+hex 81 E0 FF FF 00 00 81 E1 FF FF 00 00 81 E2 FF FF 00 00 81 E3 FF FF 00 00 81 E6 FF FF 00 00 81 E7 FF FF 00 00 C3
+expect EAX=1111 ECX=3333 EDX=4444 EBX=2222 ESI=5555 EDI=6666 FL=*
+end
+snippet alu32-sub
+ids R-ALU-IMM32 R-SUB-IMM32 R-ALU-IMM-TABLE
+hex 81 E8 34 12 00 00 81 E9 34 12 00 00 81 EA 34 12 00 00 81 EB 34 12 00 00 81 EE 34 12 00 00 81 EF 34 12 00 00 C3
+expect EAX=$0x11111111-0x1234 ECX=$0x33333333-0x1234 EDX=$0x44444444-0x1234 EBX=$0x22222222-0x1234 ESI=$0x55555555-0x1234 EDI=$0x66666666-0x1234 FL=*
+end
+snippet alu32-xor
+ids R-ALU-IMM32 R-XOR-IMM32 R-ALU-IMM-TABLE
+hex 81 F0 FF FF FF FF 81 F1 FF FF FF FF 81 F2 FF FF FF FF 81 F3 FF FF FF FF 81 F6 FF FF FF FF 81 F7 FF FF FF FF C3
+expect EAX=EEEEEEEE ECX=CCCCCCCC EDX=BBBBBBBB EBX=DDDDDDDD ESI=AAAAAAAA EDI=99999999 FL=*
+end
+snippet alu32-cmp-eax
+ids R-ALU-IMM32 R-CMP-IMM32 R-ALU-IMM-TABLE
+hex 81 F8 11 11 11 11 C3
+expect FL=0044/08D5
+end
+snippet alu32-cmp-ecx
+ids R-ALU-IMM32 R-CMP-IMM32 R-ALU-IMM-TABLE
+hex 81 F9 33 33 33 33 C3
+expect FL=0044/08D5
+end
+snippet alu32-cmp-edx
+ids R-ALU-IMM32 R-CMP-IMM32 R-ALU-IMM-TABLE
+hex 81 FA 44 44 44 44 C3
+expect FL=0044/08D5
+end
+snippet alu32-cmp-ebx
+ids R-ALU-IMM32 R-CMP-IMM32 R-ALU-IMM-TABLE
+hex 81 FB 22 22 22 22 C3
+expect FL=0044/08D5
+end
+snippet alu32-cmp-esi
+ids R-ALU-IMM32 R-CMP-IMM32 R-ALU-IMM-TABLE
+hex 81 FE 55 55 55 55 C3
+expect FL=0044/08D5
+end
+snippet alu32-cmp-edi
+ids R-ALU-IMM32 R-CMP-IMM32 R-ALU-IMM-TABLE
+hex 81 FF 66 66 66 66 C3
+expect FL=0044/08D5
+end
+
+# ---- EAX / AL short forms ----
+snippet eax-add
+ids R-ADD-EAX-IMM
+hex 05 34 12 00 00 C3
+expect EAX=11112345 FL=*
+end
+snippet eax-or
+ids R-OR-EAX-IMM
+hex 0D 00 0F F0 00 C3
+expect EAX=11F11F11 FL=*
+end
+snippet eax-adc
+ids R-ADC-EAX-IMM
+flags 0003
+hex 15 34 12 00 00 C3
+expect EAX=11112346 FL=*
+end
+snippet eax-sbb
+ids R-SBB-EAX-IMM
+flags 0003
+hex 1D 34 12 00 00 C3
+expect EAX=$0x11111111-0x1234-1 FL=*
+end
+snippet eax-and
+ids R-AND-EAX-IMM
+hex 25 FF FF 00 00 C3
+expect EAX=1111 FL=*
+end
+snippet eax-sub
+ids R-SUB-EAX-IMM
+hex 2D 34 12 00 00 C3
+expect EAX=$0x11111111-0x1234 FL=*
+end
+snippet eax-xor
+ids R-XOR-EAX-IMM
+hex 35 FF FF FF FF C3
+expect EAX=EEEEEEEE FL=*
+end
+snippet eax-cmp
+ids R-CMP-EAX-IMM
+hex 3D 11 11 11 11 C3
+expect FL=0044/08D5
+end
+snippet al-add
+ids R-ADD-AL-IMM
+hex 04 05 C3
+expect EAX=11111116 FL=*
+end
+snippet al-or
+ids R-OR-AL-IMM
+hex 0C 0F C3
+expect EAX=1111111F FL=*
+end
+snippet al-adc
+ids R-ADC-AL-IMM
+flags 0003
+hex 14 05 C3
+expect EAX=11111117 FL=*
+end
+snippet al-sbb
+ids R-SBB-AL-IMM
+flags 0003
+hex 1C 05 C3
+expect EAX=1111110B FL=*
+end
+snippet al-and
+ids R-AND-AL-IMM
+hex 24 3C C3
+expect EAX=11111110 FL=*
+end
+snippet al-sub
+ids R-SUB-AL-IMM
+hex 2C 05 C3
+expect EAX=1111110C FL=*
+end
+snippet al-xor
+ids R-XOR-AL-IMM
+hex 34 FF C3
+expect EAX=111111EE FL=*
+end
+snippet al-cmp
+ids R-CMP-AL-IMM
+hex 3C 11 C3
+expect FL=0044/08D5
+end
+snippet test-al-imm
+ids R-TEST-AL-IMM
+hex A8 80 C3
+expect FL=0044/08D5
+end
+snippet test-eax-imm
+ids R-TEST-EAX-IMM
+hex A9 00 01 00 00 C3
+expect FL=0004/08D5
+end
+snippet test-cl-imm
+ids R-TEST-B-IMM
+hex F6 C1 01 C3
+expect FL=0000/08D5
+end
+snippet test-dl-imm-clear
+ids R-TEST-B-IMM
+hex F6 C2 10 C3
+expect FL=0044/08D5
+end
+snippet test-bl-imm
+ids R-TEST-B-IMM
+init EBX=80
+hex F6 C3 80 C3
+expect FL=0080/08D5
+end
+snippet test-edx-imm
+ids R-TEST-R-IMM
+hex F7 C2 10 00 00 00 C3
+expect FL=0044/08D5
+end
+snippet test-esi-imm
+ids R-TEST-R-IMM
+init ESI=10
+hex F7 C6 10 00 00 00 C3
+expect FL=0000/08D5
+end
+
+# ---- shifts: init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0 ----
+snippet shl-imm
+ids R-SHL-IMM R-SHIFT-TABLE
+init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex C1 E0 04 C1 E1 04 C1 E2 04 C1 E3 04 C1 E6 04 C1 E7 04 C3
+expect EAX=10 ECX=30 EDX=0 EBX=23456780 ESI=FFFFFFF0 EDI=0F0F0F00 FL=*
+end
+snippet shr-imm
+ids R-SHR-IMM R-SHIFT-TABLE
+init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex C1 E8 04 C1 E9 04 C1 EA 04 C1 EB 04 C1 EE 04 C1 EF 04 C3
+expect EAX=0 ECX=0 EDX=08000000 EBX=01234567 ESI=0FFFFFFF EDI=0F0F0F0F FL=*
+end
+snippet sar-imm
+ids R-SAR-IMM R-SHIFT-TABLE
+init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex C1 F8 04 C1 F9 04 C1 FA 04 C1 FB 04 C1 FE 04 C1 FF 04 C3
+expect EAX=0 ECX=0 EDX=F8000000 EBX=01234567 ESI=FFFFFFFF EDI=FF0F0F0F FL=*
+end
+snippet shl-1
+ids R-SHL-1 R-SHIFT-TABLE
+init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex D1 E0 D1 E1 D1 E2 D1 E3 D1 E6 D1 E7 C3
+expect EAX=2 ECX=6 EDX=0 EBX=2468ACF0 ESI=FFFFFFFE EDI=E1E1E1E0 FL=*
+end
+snippet shr-1
+ids R-SHR-1 R-SHIFT-TABLE
+init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex D1 E8 D1 E9 D1 EA D1 EB D1 EE D1 EF C3
+expect EAX=0 ECX=1 EDX=40000000 EBX=091A2B3C ESI=7FFFFFFF EDI=78787878 FL=*
+end
+snippet sar-1
+ids R-SAR-1 R-SHIFT-TABLE
+init EAX=1 ECX=3 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex D1 F8 D1 F9 D1 FA D1 FB D1 FE D1 FF C3
+expect EAX=0 ECX=1 EDX=C0000000 EBX=091A2B3C ESI=FFFFFFFF EDI=F8787878 FL=*
+end
+snippet shl-cl
+ids R-SHL-CL R-SHIFT-TABLE
+init EAX=1 ECX=4 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex D3 E0 D3 E2 D3 E3 D3 E6 D3 E7 D3 E1 C3
+expect EAX=10 EDX=0 EBX=23456780 ESI=FFFFFFF0 EDI=0F0F0F00 ECX=40 FL=*
+end
+snippet shr-cl
+ids R-SHR-CL R-SHIFT-TABLE
+init EAX=1 ECX=4 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex D3 E8 D3 EA D3 EB D3 EE D3 EF D3 E9 C3
+expect EAX=0 EDX=08000000 EBX=01234567 ESI=0FFFFFFF EDI=0F0F0F0F ECX=0 FL=*
+end
+snippet sar-cl
+ids R-SAR-CL R-SHIFT-TABLE
+init EAX=1 ECX=4 EDX=80000000 EBX=12345678 ESI=FFFFFFFF EDI=F0F0F0F0
+hex D3 F8 D3 FA D3 FB D3 FE D3 FF D3 F9 C3
+expect EAX=0 EDX=F8000000 EBX=01234567 ESI=FFFFFFFF EDI=FF0F0F0F ECX=0 FL=*
+end
+snippet shl-cl-zero
+ids R-SHL-CL
+init EAX=5 ECX=0
+flags 0003
+hex D3 E0 C3
+expect FL=0003/08D5
+end
+snippet shl-1-carry
+ids R-SHL-1
+init EAX=80000000
+hex D1 E0 C3
+expect EAX=0 FL=0041/00C1
+end
+snippet shr-imm-carry
+ids R-SHR-IMM
+init EAX=1
+hex C1 E8 01 C3
+expect EAX=0 FL=0041/00C1
+end
+snippet sar-1-carry
+ids R-SAR-1
+init EAX=80000001
+hex D1 F8 C3
+expect EAX=C0000000 FL=0081/00C1
+end
+snippet sar-eax-8-signed-divide
+ids R-SAR-IMM
+init EAX=FFFFFF00
+hex C1 F8 08 C3
+expect EAX=FFFFFFFF FL=*
+end
+snippet shr-eax-16
+ids R-SHR-IMM
+init EAX=ABCD1234
+hex C1 E8 10 C3
+expect EAX=0000ABCD FL=*
+end
+snippet shl-eax-2
+ids R-SHL-IMM
+init EAX=7
+hex C1 E0 02 C3
+expect EAX=1C FL=*
+end
+
+# ---- not / neg ----
+snippet not-all
+ids R-NOT R-F7-TABLE
+hex F7 D0 F7 D1 F7 D2 F7 D3 F7 D6 F7 D7 C3
+expect EAX=EEEEEEEE ECX=CCCCCCCC EDX=BBBBBBBB EBX=DDDDDDDD ESI=AAAAAAAA EDI=99999999
+end
+snippet neg-all
+ids R-NEG R-F7-TABLE
+hex F7 D8 F7 D9 F7 DA F7 DB F7 DE F7 DF C3
+expect EAX=EEEEEEEF ECX=CCCCCCCD EDX=BBBBBBBC EBX=DDDDDDDE ESI=AAAAAAAB EDI=9999999A FL=*
+end
+snippet neg-zero
+ids R-NEG
+init ECX=0
+hex F7 D9 C3
+expect FL=0044/08D5
+end
+snippet neg-nonzero-carry
+ids R-NEG
+init ECX=1
+hex F7 D9 C3
+expect ECX=FFFFFFFF FL=0095/08D5
+end
+
+# ---- mul / imul / div / idiv ----
+snippet mul-ecx
+ids R-MUL R-F7-TABLE
+init EAX=12345678 ECX=9ABCDEF0
+hex F7 E1 C3
+expect EAX=$(0x12345678*0x9ABCDEF0)&0xFFFFFFFF EDX=$(0x12345678*0x9ABCDEF0)>>32 FL=*
+end
+snippet mul-edx
+ids R-MUL R-F7-TABLE
+init EAX=12345678 EDX=9ABCDEF0
+hex F7 E2 C3
+expect EAX=$(0x12345678*0x9ABCDEF0)&0xFFFFFFFF EDX=$(0x12345678*0x9ABCDEF0)>>32 FL=*
+end
+snippet mul-ebx
+ids R-MUL R-F7-TABLE
+init EAX=12345678 EBX=9ABCDEF0
+hex F7 E3 C3
+expect EAX=$(0x12345678*0x9ABCDEF0)&0xFFFFFFFF EDX=$(0x12345678*0x9ABCDEF0)>>32 FL=*
+end
+snippet mul-esi
+ids R-MUL R-F7-TABLE
+init EAX=12345678 ESI=9ABCDEF0
+hex F7 E6 C3
+expect EAX=$(0x12345678*0x9ABCDEF0)&0xFFFFFFFF EDX=$(0x12345678*0x9ABCDEF0)>>32 FL=*
+end
+snippet mul-edi
+ids R-MUL R-F7-TABLE
+init EAX=12345678 EDI=9ABCDEF0
+hex F7 E7 C3
+expect EAX=$(0x12345678*0x9ABCDEF0)&0xFFFFFFFF EDX=$(0x12345678*0x9ABCDEF0)>>32 FL=*
+end
+snippet mul-eax
+ids R-MUL R-F7-TABLE
+init EAX=9ABCDEF0
+hex F7 E0 C3
+expect EAX=$(0x9ABCDEF0*0x9ABCDEF0)&0xFFFFFFFF EDX=$(0x9ABCDEF0*0x9ABCDEF0)>>32 FL=*
+end
+snippet imul1-ecx
+ids R-IMUL1 R-F7-TABLE
+init EAX=FFFFFFF0 ECX=00000100
+hex F7 E9 C3
+expect EAX=FFFFF000 EDX=FFFFFFFF FL=*
+end
+snippet imul1-edx
+ids R-IMUL1 R-F7-TABLE
+init EAX=FFFFFFF0 EDX=00000100
+hex F7 EA C3
+expect EAX=FFFFF000 EDX=FFFFFFFF FL=*
+end
+snippet imul1-ebx
+ids R-IMUL1 R-F7-TABLE
+init EAX=00010000 EBX=FFFF0000
+hex F7 EB C3
+expect EAX=0 EDX=FFFFFFFF FL=*
+end
+snippet imul1-esi
+ids R-IMUL1 R-F7-TABLE
+init EAX=00010000 ESI=00020000
+hex F7 EE C3
+expect EAX=0 EDX=2 FL=*
+end
+snippet imul1-edi
+ids R-IMUL1 R-F7-TABLE
+init EAX=80000000 EDI=FFFFFFFF
+hex F7 EF C3
+expect EAX=80000000 EDX=0 FL=*
+end
+snippet imul1-eax
+ids R-IMUL1 R-F7-TABLE
+init EAX=FFFFFFF0
+hex F7 E8 C3
+expect EAX=100 EDX=0 FL=*
+end
+snippet div-ecx
+ids R-DIV R-F7-TABLE
+init EAX=12345678 EDX=0 ECX=1000
+hex F7 F1 C3
+expect EAX=12345 EDX=678 FL=*
+end
+snippet div-ebx-2pow32
+ids R-DIV R-F7-TABLE
+init EAX=0 EDX=1 EBX=10000
+hex F7 F3 C3
+expect EAX=10000 EDX=0 FL=*
+end
+snippet div-esi
+ids R-DIV R-F7-TABLE
+init EAX=12345678 EDX=0 ESI=10
+hex F7 F6 C3
+expect EAX=1234567 EDX=8 FL=*
+end
+snippet div-edi
+ids R-DIV R-F7-TABLE
+init EAX=FFFFFFFF EDX=0 EDI=3
+hex F7 F7 C3
+expect EAX=55555555 EDX=0 FL=*
+end
+snippet div-eax
+ids R-DIV R-F7-TABLE
+init EAX=7 EDX=0
+hex F7 F0 C3
+expect EAX=1 EDX=0 FL=*
+end
+snippet div-card-2pow32-over-x
+ids R-DIV R-MOV-IMM32 R-XOR-RR
+init ECX=1234
+hex BA 01 00 00 00 33 C0 F7 F1 C3
+expect EDX=E98 EAX=E1042 FL=*
+end
+snippet idiv-ecx
+ids R-IDIV R-F7-TABLE R-CDQ
+init EAX=FFFFFF01 ECX=10
+hex 99 F7 F9 C3
+expect EAX=FFFFFFF1 EDX=FFFFFFF1 FL=*
+end
+snippet idiv-ebx
+ids R-IDIV R-F7-TABLE R-CDQ
+init EAX=FFFFFF00 EBX=10
+hex 99 F7 FB C3
+expect EAX=FFFFFFF0 EDX=0 FL=*
+end
+snippet idiv-esi
+ids R-IDIV R-F7-TABLE R-CDQ
+init EAX=100 ESI=FFFFFFF0
+hex 99 F7 FE C3
+expect EAX=FFFFFFF0 EDX=0 FL=*
+end
+snippet idiv-edi
+ids R-IDIV R-F7-TABLE R-CDQ
+init EAX=7FFFFFFF EDI=2
+hex 99 F7 FF C3
+expect EAX=3FFFFFFF EDX=1 FL=*
+end
+snippet idiv-eax-eax
+ids R-IDIV R-F7-TABLE
+init EAX=FFFFFFFB EDX=FFFFFFFF
+hex F7 F8 C3
+expect EAX=1 EDX=0 FL=*
+end
+snippet cdq-neg
+ids R-CDQ
+init EAX=80000000
+flags 0003
+hex 99 C3
+expect EDX=FFFFFFFF FL=0003/08D5
+end
+snippet cdq-pos
+ids R-CDQ
+init EAX=7FFFFFFF
+hex 99 C3
+expect EDX=0
+end
+snippet imul2-m0a
+ids R-IMUL2 R-IMUL1
+init EAX=2 ECX=3 EDX=5 EBX=7 ESI=B EDI=D
+hex 0F AF C7 0F AF CE 0F AF D3 C3
+expect EAX=1A ECX=21 EDX=23 FL=*
+end
+snippet imul2-m1b
+ids R-IMUL2
+init EAX=2 ECX=3 EDX=5 EBX=7 ESI=B EDI=D
+hex 0F AF F9 0F AF C2 0F AF F3 C3
+expect EDI=27 EAX=A ESI=4D FL=*
+end
+snippet imul2-m2a
+ids R-IMUL2
+init EAX=2 ECX=3 EDX=5 EBX=7 ESI=B EDI=D
+hex 0F AF D7 0F AF D9 0F AF F0 C3
+expect EDX=41 EBX=15 ESI=16 FL=*
+end
+snippet imul2-negative
+ids R-IMUL2
+init EAX=FFFFFFFE ECX=3
+hex 0F AF C1 C3
+expect EAX=FFFFFFFA FL=*
+end
+snippet imul3-8
+ids R-IMUL3-8
+init EAX=2 ECX=3 EDX=5 EBX=7 ESI=B EDI=D
+hex 6B CA 18 6B C3 FF 6B F7 02 C3
+expect ECX=78 EAX=FFFFFFF9 ESI=1A FL=*
+end
+snippet imul3-32
+ids R-IMUL3-32
+init EAX=2 ECX=3 EDX=5 EBX=7 ESI=B EDI=D
+hex 69 C3 7B 54 00 00 69 CA 00 00 01 00 C3
+expect EAX=$7*21627 ECX=50000 FL=*
+end
+snippet shrd-imm-m0
+ids R-SHRD-IMM R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0 EBX=AAAAAAAA ECX=11223344 ESI=0F0F0F0F EDI=ABCD1234
+hex 0F AC D0 08 0F AC CB 08 0F AC FE 08 C3
+expect EAX=F0123456 EBX=44AAAAAA ESI=340F0F0F FL=*
+end
+snippet shrd-imm-reversed
+ids R-SHRD-IMM R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0
+hex 0F AC C2 08 C3
+expect EDX=789ABCDE FL=*
+end
+snippet shrd-imm-16-fx
+ids R-SHRD-IMM R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0
+hex 0F AC D0 10 C3
+expect EAX=DEF01234 FL=*
+end
+snippet shrd-cl
+ids R-SHRD-CL R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0 ECX=8
+hex 0F AD D0 C3
+expect EAX=F0123456 FL=*
+end
+snippet shrd-cl-m2
+ids R-SHRD-CL R-SHRD-TABLE
+init EBX=00FF00FF ESI=A1B2C3D4 ECX=4
+hex 0F AD F3 C3
+expect EBX=400FF00F FL=*
+end
+snippet shld-imm
+ids R-SHLD-IMM R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0
+hex 0F A4 D0 08 C3
+expect EAX=3456789A FL=*
+end
+snippet shld-imm-m1
+ids R-SHLD-IMM R-SHRD-TABLE
+init EBX=12345678 ECX=9ABCDEF0 ESI=0F0F0F0F EDI=ABCD1234
+hex 0F A4 CB 08 0F A4 FE 08 C3
+expect EBX=3456789A ESI=0F0F0FAB FL=*
+end
+snippet shld-imm-reversed
+ids R-SHLD-IMM R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0
+hex 0F A4 C2 08 C3
+expect EDX=BCDEF012 FL=*
+end
+snippet shld-cl
+ids R-SHLD-CL R-SHRD-TABLE
+init EAX=12345678 EDX=9ABCDEF0 ECX=8
+hex 0F A5 D0 C3
+expect EAX=3456789A FL=*
+end
+snippet shld-cl-m2
+ids R-SHLD-CL R-SHRD-TABLE
+init EBX=00FF00FF ESI=A1B2C3D4 ECX=4
+hex 0F A5 F3 C3
+expect EBX=0FF00FFA FL=*
+end
+
+# ---- movzx / movsx register forms ----
+snippet movzx-b-1
+ids R-MOVZX-B R-MOVX-TABLE
+hex 0F B6 F0 0F B6 F9 0F B6 DA C3
+expect ESI=11 EDI=33 EBX=44
+end
+snippet movzx-b-2
+ids R-MOVZX-B R-MOVX-TABLE
+hex 0F B6 F3 0F B6 FA 0F B6 D8 C3
+expect ESI=22 EDI=44 EBX=11
+end
+snippet movzx-b-3
+ids R-MOVZX-B R-MOVX-TABLE
+hex 0F B6 F2 0F B6 F8 0F B6 D1 C3
+expect ESI=44 EDI=11 EDX=33
+end
+snippet movzx-b-4
+ids R-MOVZX-B R-MOVX-TABLE
+hex 0F B6 CA 0F B6 D0 0F B6 C3 C3
+expect ECX=44 EDX=11 EAX=22
+end
+snippet movzx-b-5
+ids R-MOVZX-B R-MOVX-TABLE
+hex 0F B6 C1 0F B6 CB 0F B6 D2 C3
+expect EAX=33 ECX=22 EDX=44
+end
+snippet movzx-b-card-example
+ids R-MOVZX-B
+hex 0F B6 C8 C3
+expect ECX=11
+end
+snippet movsx-b-1
+ids R-MOVSX-B R-MOVX-TABLE
+init EAX=F1 ECX=33 EDX=84 EBX=22
+hex 0F BE F0 0F BE F9 0F BE DA C3
+expect ESI=FFFFFFF1 EDI=33 EBX=FFFFFF84
+end
+snippet movsx-b-2
+ids R-MOVSX-B R-MOVX-TABLE
+init EAX=F1 ECX=33 EDX=84 EBX=A2
+hex 0F BE F3 0F BE FA 0F BE D8 C3
+expect ESI=FFFFFFA2 EDI=FFFFFF84 EBX=FFFFFFF1
+end
+snippet movsx-b-3
+ids R-MOVSX-B R-MOVX-TABLE
+init EAX=F1 ECX=33 EDX=84 EBX=A2
+hex 0F BE F2 0F BE F8 0F BE D1 C3
+expect ESI=FFFFFF84 EDI=FFFFFFF1 EDX=33
+end
+snippet movsx-b-4
+ids R-MOVSX-B R-MOVX-TABLE
+init EAX=F1 ECX=33 EDX=84 EBX=A2
+hex 0F BE CA 0F BE D0 0F BE C3 C3
+expect ECX=FFFFFF84 EDX=FFFFFFF1 EAX=FFFFFFA2
+end
+snippet movsx-b-5
+ids R-MOVSX-B R-MOVX-TABLE
+init EAX=F1 ECX=33 EDX=84 EBX=A2
+hex 0F BE C1 0F BE CB 0F BE D2 C3
+expect EAX=33 ECX=FFFFFFA2 EDX=FFFFFF84
+end
+snippet movzx-w-1
+ids R-MOVZX-W R-MOVX-TABLE
+hex 0F B7 F0 0F B7 F9 0F B7 DA C3
+expect ESI=1111 EDI=3333 EBX=4444
+end
+snippet movzx-w-2
+ids R-MOVZX-W R-MOVX-TABLE
+hex 0F B7 C6 0F B7 CF 0F B7 D3 C3
+expect EAX=5555 ECX=6666 EDX=2222
+end
+snippet movzx-w-3
+ids R-MOVZX-W R-MOVX-TABLE
+hex 0F B7 F4 0F B7 FD C3
+expect ESI=EFFC EDI=$(@CODE)&0xFFFF
+end
+snippet movzx-w-4
+ids R-MOVZX-W R-MOVX-TABLE
+hex 0F B7 D9 0F B7 F3 0F B7 C7 C3
+expect EBX=3333 ESI=3333 EAX=6666
+end
+snippet movzx-w-5
+ids R-MOVZX-W R-MOVX-TABLE
+hex 0F B7 CE 0F B7 D7 0F B7 FA C3
+expect ECX=5555 EDX=6666 EDI=6666
+end
+snippet movsx-w-1
+ids R-MOVSX-W R-MOVX-TABLE
+init EAX=F123 ECX=3333 EDX=8444 EBX=2222 ESI=9555 EDI=7666
+hex 0F BF F0 0F BF F9 0F BF DA C3
+expect ESI=FFFFF123 EDI=3333 EBX=FFFF8444
+end
+snippet movsx-w-2
+ids R-MOVSX-W R-MOVX-TABLE
+init EAX=F123 ECX=3333 EDX=8444 EBX=2222 ESI=9555 EDI=7666
+hex 0F BF C6 0F BF CF 0F BF D3 C3
+expect EAX=FFFF9555 ECX=7666 EDX=2222
+end
+snippet movsx-w-3
+ids R-MOVSX-W R-MOVX-TABLE
+hex 0F BF F4 0F BF FD C3
+expect ESI=FFFFEFFC EDI=$(((@CODE)&0xFFFF)^0x8000)-0x8000
+end
+snippet movsx-w-4
+ids R-MOVSX-W R-MOVX-TABLE
+init EAX=F123 ECX=3333 EDX=8444 EBX=2222 ESI=9555 EDI=7666
+hex 0F BF D9 0F BF F3 0F BF C7 C3
+expect EBX=3333 ESI=3333 EAX=7666
+end
+snippet movsx-w-5
+ids R-MOVSX-W R-MOVX-TABLE
+init EAX=F123 ECX=3333 EDX=8444 EBX=2222 ESI=9555 EDI=7666
+hex 0F BF CE 0F BF D7 0F BF FA C3
+expect ECX=FFFF9555 EDX=7666 EDI=7666
+end
