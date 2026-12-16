@@ -98,8 +98,12 @@ def describe(mid, images, out):
     deps = dependencies(images, mid)
     out("  slot 0x%04X, at most %d bytes" % (mod["slot"], mod["max_size"]))
     out("  these modules must have passed their own tests first: %s" % (", ".join(deps) if deps else "none"))
-    out("  how a test runs: each image is built (BOOT, TESTRUN, SYS, the module and the modules it needs, plus fixture")
-    out("  data and a command list), booted in v86, and its serial text, screenshots and speaker events are compared")
+    if any(getattr(i, "frame_sync", False) for i in images):
+        out("  how a test runs: each image is built (BOOT, SYS, every game module, the frame-sync patch and fixture, no")
+        out("  TESTRUN and no command list), booted in v86, and its serial text, screenshots and speaker events are compared")
+    else:
+        out("  how a test runs: each image is built (BOOT, TESTRUN, SYS, the module and the modules it needs, plus fixture")
+        out("  data and a command list), booted in v86, and its serial text, screenshots and speaker events are compared")
     out("  with what the model (tools/model, written from DESIGN.md) computes for the same commands.")
     out("  %d image(s):" % len(images))
     for img in images:

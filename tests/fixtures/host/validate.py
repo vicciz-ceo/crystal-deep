@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-validates the bootstrap fixtures on the validation host: python3 tests/fixtures/host/validate.py [boot|sys|call]
+"""Re-validates the bootstrap fixtures on the validation host: python3 tests/fixtures/host/validate.py [boot|sys|call|frame]
 
 The validation host stands in for the real BOOT, SYS and TESTRUN so that the fixtures could be checked before any of
 them exists. This script only places bytes (tools/build image), runs the image (tools/run) and compares serial text
@@ -13,6 +13,9 @@ Files (all hand-typed hex, one instruction per line, lint-clean):
   sys_standin.hex stand-in SYS (M02) at 0x8200: PUTC, HEX32, DUMP and HALT behave as DESIGN.md section 9 says; each
                   body ends with pushad/popad. Three 8-byte slack lines (90 x 8) in PUTC, HEX32 and DUMP are where the
                   broken variants put their register changes
+  main_standin.hex, present_standin.hex   the frame-sync check ('frame'): a MAIN stand-in at 0x7E00 and a PRESENT stand-in at
+                  0x8300, built with the REAL src/M00.hex and src/M02.hex, the WAIT_TICK patch (tests/fixtures/wait_tick_patch.hex)
+                  and the frame-sync fixture (tests/fixtures/frame_sync.hex); see tests/fixtures/README.md
   call_host.hex   at 0x7E00: calls the routines in a table (rec.hex, bad.hex, bad_esp.hex, bad_df.hex, bad_x87.hex,
                   bad_esp_up.hex) and prints, one line each: ESP before the call, ESP after, EFLAGS after, x87 tag word
 """
@@ -147,9 +150,71 @@ def check_call():
     return not bad
 
 
+FRAME_LIMIT = 40
+FRAME_SHOTS = {2: "a", 3: "b", 5: "c", 6: "d", 8: "e", 12: "f", 13: "g", 39: "h"}
+FRAME_KEYS = {3: ["1E"], 6: ["9E"], 10: ["E0", "48"]}
+
+
+def frame_expected_index(sync):
+    """The colour index the MAIN stand-in has on the screen at the S line of frame `sync`: the picture of frame sync-1,
+    a fill with (FRAME + K) & 0xFF, K = the last scancode byte it has read (one byte per frame, at the start of the frame:
+    the bytes sent at sync n are read from frame n + 1 on, one per frame, in order)."""
+    reads = {}
+    for n, codes in sorted(FRAME_KEYS.items()):
+        for i, c in enumerate(codes):
+            reads[n + 1 + i] = int(c, 16)
+    k = 0
+    for f in range(sync):
+        k = reads.get(f, k)
+    return ((sync - 1) + k) & 0xFF
+
+
+def check_frame():
+    """The frame-sync mechanism of MAIN's test, end to end with stand-ins: the real BOOT and SYS, a MAIN stand-in that
+    counts FRAME, reads one scancode byte per frame and fills the screen with (FRAME + last byte) & 0xFF, a PRESENT
+    stand-in, WAIT_TICK replaced by the patch stub that jumps to the frame-sync fixture, and a limit of 40 frames."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from model import rom
+    limit = os.path.join(WORK, "frame_limit.hex")
+    os.makedirs(WORK, exist_ok=True)
+    with open(limit, "w") as fh:
+        fh.write(" ".join("%02X" % ((FRAME_LIMIT >> (8 * i)) & 255) for i in range(4)) + "\n")
+    img = image("frame", ["--use", "M00", "--use", "M02", "--use", "M01=" + h("main_standin.hex"),
+                          "--use", "M03=" + h("present_standin.hex"), "--patch", "0x8310=" + f("wait_tick_patch.hex"),
+                          "--at", "0xA700=" + f("frame_sync.hex"), "--at", "0xA7F8=" + limit])
+    syncs = {}
+    for n, name in FRAME_SHOTS.items():
+        syncs.setdefault(str(n), []).append({"screenshot": "shot_" + name})
+    for n, codes in FRAME_KEYS.items():
+        syncs.setdefault(str(n), []).append({"keys": codes})
+    r, out = run("frame", img, {"syncs": syncs, "timeout_ms": 30000, "idle_ms": 5000})
+    want = "BDFVP" + "".join("S %08X\n" % n for n in range(FRAME_LIMIT)) + "\nHALT\n"
+    bad = []
+    if r["status"] != "ok":
+        bad.append("status %s (%s)" % (r["status"], r.get("reason")))
+    if r["serial_text"] != want:
+        bad.append("serial text differs: %r ..." % r["serial_text"][:80])
+    answered = [s for s in r["syncs"] if s["answered_t"] is not None]
+    if len(r["syncs"]) != FRAME_LIMIT or len(answered) != FRAME_LIMIT:
+        bad.append("%d sync lines, %d answered (expected %d of each)" % (len(r["syncs"]), len(answered), FRAME_LIMIT))
+    pal = [tuple(rom.canvas_rgb(v) for v in e) for e in rom.default_palette()]
+    for n, name in FRAME_SHOTS.items():
+        path = os.path.join(out, "shot_" + name + ".rgb")
+        px = open(path, "rb").read() if os.path.exists(path) else b""
+        if px != bytes(pal[frame_expected_index(n)]) * 64000:
+            bad.append("screenshot at sync %d: expected index %d, got %s" % (n, frame_expected_index(n), px[:3].hex() or "nothing"))
+    gaps = sorted(b["t"] - a["t"] for a, b in zip(r["syncs"], r["syncs"][1:]) if not a["steps"])
+    med = gaps[len(gaps) // 2] if gaps else -1
+    print("frame sync (real BOOT and SYS, stand-in MAIN and PRESENT, patch + fixture): %s; %d frames, median %.1f ms between S lines "
+          "of frames without steps, slowest %.1f ms, whole run %.0f ms" % (
+              "S lines, G answers, keys and 8 screenshots exact, HALT at the limit" if not bad else "WRONG: " + "; ".join(bad),
+              len(r["syncs"]), med, gaps[-1] if gaps else -1, r.get("elapsed_ms") or -1))
+    return not bad
+
+
 def main():
-    which = sys.argv[1:] or ["boot", "sys", "call"]
-    fns = {"boot": check_boot, "sys": check_sys, "call": check_call}
+    which = sys.argv[1:] or ["boot", "sys", "call", "frame"]
+    fns = {"boot": check_boot, "sys": check_sys, "call": check_call, "frame": check_frame}
     ok = all([fns[w]() for w in which])
     print("validation %s" % ("PASSED" if ok else "FAILED"))
     return 0 if ok else 1

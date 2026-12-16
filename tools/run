@@ -27,8 +27,9 @@
 //   idle_ms   HANG when no serial byte has arrived for this long (default 5,000 ms). The clock is paused while
 //             the runner does the steps of a sync (or of an on_text), because the program is then waiting for
 //             the runner, and starts again when the steps are done.
-//   syncs     SYNC (DESIGN.md section 9, TESTRUN op 8): when the program sends a complete line "S " + 8 uppercase
-//             hex digits (the whole line), the number is looked up (the keys are decimal), its steps are done in
+//   syncs     SYNC (DESIGN.md section 9, TESTRUN op 8; MAIN's frame-sync fixture sends the same line): when the program
+//             sends a complete line "S " + 8 uppercase hex digits (the whole line; the first one of a run without
+//             TESTRUN follows BOOT's breadcrumbs on the same line, "BDFVPS 00000000"), the number is looked up (the keys are decimal), its steps are done in
 //             order, then the byte "G" is sent with serial0_send. A sync with no entry just gets "G". While the
 //             steps run the program is blocked waiting for the "G", so keys sent here are read after it.
 //   on_text   when the serial stream contains "text" for the given occurrence (default 1; non-overlapping

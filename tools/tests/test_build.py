@@ -286,6 +286,100 @@ class ImageTests(Base):
         self.assertEqual(d[0xA700 - 0x7C00:], b"\xCC" * (18432 - 0x2B00))
         self.assertNotIn("T01", text)
 
+    # -- --patch ----------------------------------------------------------------------------------
+
+    def test_patch_inside_a_part(self):
+        self.w("M03.hex", " ".join("%02X" % i for i in range(32)))
+        stub = self.w("stub.hex", "AA BB CC", sub=False)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8310=" + stub)
+        self.assertEqual(rc, 0, text)
+        o = 0x8300 - 0x7C00
+        self.assertEqual(d[o:o + 0x10], bytes(range(16)))
+        self.assertEqual(d[o + 0x10:o + 0x13], b"\xAA\xBB\xCC")
+        self.assertEqual(d[o + 0x13:o + 0x20], bytes(range(0x13, 0x20)))
+        self.assertIn("patch 0x8310-0x8312", text)
+        self.assertIn("3 bytes", text)
+        self.assertIn("over M03 PRESENT", text)
+        self.assertIn("stub.hex", text)
+
+    def test_patch_one_byte_says_byte(self):
+        self.w("M03.hex", "01 02 03")
+        one = self.w("one.hex", "FF", sub=False)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8301=" + one)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("1 byte ", text)
+        self.assertEqual(d[0x8300 - 0x7C00:][:3], b"\x01\xFF\x03")
+
+    def test_patch_in_the_filler_refused(self):
+        self.w("M03.hex", "01 02 03 04")
+        stub = self.w("stub.hex", "AA BB", sub=False)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8310=" + stub)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("CC filler", text)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x9000=" + stub)
+        self.assertEqual(rc, 1)
+        self.assertIn("CC filler", text)
+
+    def test_patch_sticking_out_of_a_part_refused(self):
+        self.w("M03.hex", "01 02 03 04")
+        stub = self.w("stub.hex", "AA BB CC", sub=False)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8302=" + stub)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("sticks out of M03 PRESENT", text)
+        self.assertIn("0x8300-0x8303", text)
+
+    def test_patch_across_two_parts_refused(self):
+        self.w("M03.hex", " ".join(["01"] * 256))
+        self.w("M04.hex", " ".join(["02"] * 256))
+        stub = self.w("stub.hex", "AA BB", sub=False)
+        rc, text, d = self.img("--use", "M03", "--use", "M04", "--patch", "0x83FF=" + stub)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("must lie entirely inside one placed part", text)
+
+    def test_patches_must_not_overlap_but_may_touch(self):
+        self.w("M03.hex", " ".join(["01"] * 64))
+        a = self.w("a.hex", "AA BB", sub=False)
+        b = self.w("b.hex", "CC DD", sub=False)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8310=" + a, "--patch", "0x8311=" + b)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("overlap at 0x8311-0x8311", text)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8310=" + a, "--patch", "0x8312=" + b)
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(d[0x8310 - 0x7C00:][:4], b"\xAA\xBB\xCC\xDD")
+
+    def test_patch_does_not_excuse_other_overlaps(self):
+        a = self.w("a.hex", "01 02 03 04", sub=False)
+        b = self.w("b.hex", "05 06", sub=False)
+        stub = self.w("stub.hex", "AA", sub=False)
+        rc, text, d = self.img("--at", "0x9000=" + a, "--at", "0x9002=" + b, "--patch", "0x9000=" + stub)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("overlap at 0x9002-0x9003", text)
+
+    def test_patch_cannot_break_boot(self):
+        self.w("M00.hex", " ".join(["00"] * 510) + " 55 AA")
+        stub = self.w("stub.hex", "01 02", sub=False)
+        rc, text, d = self.img("--use", "M00", "--patch", "0x7DFE=" + stub)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("55 AA", text)
+
+    def test_patch_bad_spec_missing_file_and_lint(self):
+        self.w("M03.hex", "01 02 03 04")
+        stub = self.w("stub.hex", "AA", sub=False)
+        bad = self.w("bad.hex", "0O", sub=False)
+        self.assertEqual(self.img("--use", "M03", "--patch", "nonsense")[0], 1)
+        self.assertEqual(self.img("--use", "M03", "--patch", "0x8300=" + os.path.join(self.d, "nope.hex"))[0], 1)
+        rc, text, d = self.img("--use", "M03", "--patch", "0x8300=" + bad)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(d)
+        self.assertIn("not a hex digit", text)
+        self.assertEqual(self.img("--use", "M03", "--patch", "0x8300=" + stub)[0], 0)
+
 
 class CliTests(unittest.TestCase):
     def test_help_and_exit_status(self):

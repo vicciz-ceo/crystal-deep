@@ -206,8 +206,45 @@ class BuildError(Exception):
     pass
 
 
+def apply_patches(parts, patches):
+    """Write each patch over bytes of a placed part (parts is changed in place). A patch must lie entirely inside
+    the bytes of ONE part (not in the CC filler, not across two parts) and two patches must not overlap.
+    Returns [(addr, bytes, source, label of the part)] in address order."""
+    done = []
+    ordered = sorted(patches, key=lambda p: p[0])
+    for i, (addr, data, src) in enumerate(ordered):
+        end = addr + len(data)
+        for addr2, data2, src2 in ordered[i + 1:]:
+            if addr2 < end and addr < addr2 + len(data2):
+                raise BuildError("patch %s (0x%04X-0x%04X) and patch %s (0x%04X-0x%04X) overlap at 0x%04X-0x%04X"
+                                 % (src, addr, end - 1, src2, addr2, addr2 + len(data2) - 1,
+                                    max(addr, addr2), min(end, addr2 + len(data2)) - 1))
+        where = [k for k, (label, a, d, s) in enumerate(parts) if a <= addr and end <= a + len(d)]
+        if not where:
+            touch = [(label, a, a + len(d) - 1) for (label, a, d, s) in parts if a < end and addr < a + len(d)]
+            if touch:
+                label, lo, hi = touch[0]
+                why = "it sticks out of %s (that part's bytes are 0x%04X-0x%04X)" % (label, lo, hi)
+                if len(touch) > 1:
+                    why += " and touches %d more part(s)" % (len(touch) - 1)
+            else:
+                why = "no placed part has bytes there (that is the CC filler)"
+            raise BuildError("patch %s: the %d byte(s) at 0x%04X-0x%04X must lie entirely inside one placed part, but %s"
+                             % (src, len(data), addr, end - 1, why))
+        k = where[0]
+        label, a, d, s = parts[k]
+        nd = bytearray(d)
+        nd[addr - a:end - a] = data
+        parts[k] = (label, a, bytes(nd), s)
+        if a == layout.BASE and (len(nd) != 512 or nd[510:512] != b"\x55\xAA"):
+            raise BuildError("patch %s changes the end of BOOT: the part at 0x7C00 must stay 512 bytes ending in 55 AA" % src)
+        done.append((addr, data, src, label))
+    return done
+
+
 def cmd_image(args):
     parts = []  # (label, addr, bytes, source)
+    patches = []  # (addr, bytes, source): hand-typed bytes written over bytes of an already placed part
     errors = []
 
     def add_hex(label, path, addr, mid, limit):
@@ -254,6 +291,24 @@ def cmd_image(args):
                 print("error: --at %s: file %s does not exist" % (spec, path))
                 continue
             add_hex("at 0x%04X" % addr, path, addr, "\0at", layout.BASE + layout.IMAGE_SIZE - addr)
+        for spec in args.patch or []:
+            a, eq, path = spec.partition("=")
+            if not eq:
+                raise BuildError("--patch %s: write it as --patch 0xADDR=PATH" % spec)
+            try:
+                addr = int(a, 0)
+            except ValueError:
+                raise BuildError("--patch %s: '%s' is not an address" % (spec, a))
+            if not os.path.exists(path):
+                errors.append(path)
+                print("error: --patch %s: file %s does not exist" % (spec, path))
+                continue
+            data, errs, _, _ = check_file(path, mid="\0patch", limit=layout.BASE + layout.IMAGE_SIZE - addr)
+            if errs:
+                report(path, errs)
+                errors.append(path)
+                continue
+            patches.append((addr, bytes(data), path))
         if args.fixture:
             parts.append(("fixture", layout.FIXTURE, read_raw(args.fixture, layout.FIXTURE_SIZE, "fixture"), args.fixture))
         if args.descriptor:
@@ -278,6 +333,7 @@ def cmd_image(args):
                 if lo < hi:
                     raise BuildError("%s (%s) and %s (%s) overlap at 0x%04X-0x%04X"
                                      % (a[0], a[3], b[0], b[3], lo, hi - 1))
+        patch_of = apply_patches(parts, patches)
     except BuildError as e:
         print("error: %s" % e)
         return 1
@@ -290,6 +346,8 @@ def cmd_image(args):
     print("image %s: %d bytes, filled with %02X" % (args.output, len(img), layout.FILL))
     for label, addr, data, src in ordered:
         print("  0x%04X-0x%04X  %5d bytes  %s  <- %s" % (addr, addr + max(len(data), 1) - 1, len(data), label, src))
+    for addr, data, src, label in patch_of:
+        print("  patch 0x%04X-0x%04X  %2d byte%s  over %s  <- %s" % (addr, addr + len(data) - 1, len(data), "" if len(data) == 1 else "s", label, src))
     return 0
 
 
@@ -302,6 +360,8 @@ examples:
   tools/build image -o /tmp/game.img --game
   tools/build image -o /tmp/t.img --use T01 --use M02 --use M04=/tmp/m04.hex \\
         --at 0x8300=/tmp/probe.hex --fixture fx.bin --descriptor cmds.bin
+  tools/build image -o /tmp/m.img --use M00 --use M03 --patch 0x8310=tests/fixtures/wait_tick_patch.hex
+        (--patch writes hand-typed bytes over bytes of a part that is already placed: here PRESENT's WAIT_TICK stub)
 """
 
 
@@ -333,7 +393,9 @@ def main(argv=None):
                        description="Write an image pre-filled with CC. --game places every module (M01 at 0x7E00, no T01). "
                                    "Otherwise name the parts: --use ID (src/ID.hex at ID's slot), --use ID=PATH, "
                                    "--at 0xADDR=PATH. --fixture goes to 0xA700 (max 2304 bytes), --descriptor to 0xB000 (max 5120). "
-                                   "Overlaps, out-of-image parts and lint errors are refused.",
+                                   "--patch 0xADDR=PATH writes the bytes of a hex file over bytes of a part that is already placed (it must lie "
+                                   "entirely inside ONE placed part's bytes, and patches must not overlap each other); the listing "
+                                   "shows every patch. Every other overlap, out-of-image parts and lint errors are refused.",
                        epilog="example:\n  tools/build image -o /tmp/game.img --game\n"
                               "  tools/build image -o /tmp/t.img --use M00 --use T01 --use M02 --descriptor cmds.bin",
                        formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -341,6 +403,8 @@ def main(argv=None):
     p.add_argument("--game", action="store_true")
     p.add_argument("--use", action="append", metavar="ID[=PATH]")
     p.add_argument("--at", action="append", metavar="0xADDR=PATH")
+    p.add_argument("--patch", action="append", metavar="0xADDR=PATH",
+                   help="hand-typed hex bytes written over bytes of an already placed part (see below)")
     p.add_argument("--fixture", metavar="FILE.bin")
     p.add_argument("--descriptor", metavar="FILE.bin")
     p.add_argument("--src", default=default_src, help="folder holding ID.hex files (default: src/)")

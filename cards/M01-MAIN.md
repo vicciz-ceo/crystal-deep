@@ -11,7 +11,7 @@
 | Slot | 0x7E00 to 0x81FF (1,024 bytes at most; the plan below needs about 365) |
 | Scratch block | 0x5040-0x507F, first dword 40 50 00 00 (R-SCR-MAIN). One dword is used: the remembered STATE. |
 | Shares its slot with | T01 TESTRUN (same address 0x7E00). The two are never in the same image. |
-| Test | **none yet.** MAIN is tested in integration (phase 7), which is not written, and the first run of the full image is the orchestrator's, not yours. `tools/test M01 --describe` prints `error: there is no test for M01 MAIN yet (it would be tools/model/tests/m01.py)`. Section 7 says what to check by hand and exactly what to report. |
+| Test | `tools/test M01` (definition `tools/model/tests/m01.py`, model `tools/model/game.py`): the whole game played frame by frame in v86 and compared with the model, in 3 images (`title`, `cycle`, `keys`). It needs M00, M02-M31 and D01 to have passed first. Section 7 says how to run it, what it checks and how to read a failure. |
 
 Read first: `cards/HOW-TO-WORK.md`, `cards/REFERENCE.md`, DESIGN.md sections 3, 5 (what BOOT leaves), 6 (calls), 8 (globals) and the MAIN part of section 9.
 
@@ -163,24 +163,161 @@ Card ids you will need: R-CLD, R-XOR-RR, R-MOV-IMM32, R-REP-STOSD, R-IN-IMM, R-A
 
 ## 7. The test, and your report
 
-There is no module test for MAIN yet. DESIGN.md section 10 makes MAIN part of the integration tests (phase 7: the whole game booted in v86 with scripted keys and screenshots, including real colours, speaker events and the real timing of WAIT_TICK). They are not written, so `tools/test M01 --describe` says:
+MAIN has a real test now: `tools/test M01`. The tool refuses to start until M00, M02 to M31 and D01 have passed their own tests (it says which one, as for any module). `src/M01.hex` is placed in the real game image and run in v86 with scripted keys; nothing else of MAIN is replaced.
+
+**How it works.** Every module of the game comes from `src/`. PRESENT's WAIT_TICK stub (8 bytes at 0x8310) is overwritten by a jump to a hand-typed fixture at 0xA700 (`tests/fixtures/frame_sync.hex`, with its coding sheet in `tests/fixtures/README.md`). It is what MAIN's `call WAIT_TICK` reaches: at the end of every frame it sends `S <FRAME as 8 hex digits>` and a newline, waits for the runner's `G`, and returns; when FRAME reaches the image's frame limit it halts through SYS.HALT. PACE_INIT and COPY are the real PRESENT. So the serial text of a correct MAIN is `BDFVP` and then `S 00000000`, `S 00000001`, ... one line per frame (the first line follows the `P` at once: `BDFVPS 00000000`), then `HALT`. Timing, so you can predict every frame: the S line of frame n comes **after** frame n's drawing and **before** its COPY, so a screenshot at sync n shows the picture frame n-1 made (sync 0: blank); keys sent at sync n are read by INPUT in frame n+1; speaker events of frame n come before S line n (MAIN's own speaker-off comes before the first one). The model (`tools/model/game.py`) plays MAIN's section 9 steps with the module models (INPUT, one block chosen by the remembered STATE, the KEYS_HIT clearing on a change, SOUND.TICK, COPY, FRAME += 1) and gives the expected S lines, pixels in real colours and speaker events.
+
+`tools/test M01 --describe` prints (this is the real output):
 
 ```
-error: there is no test for M01 MAIN yet (it would be tools/model/tests/m01.py)
+Test plan for M01 MAIN (test definition: tools/model/tests/m01.py)
+  slot 0x7E00, at most 1024 bytes
+  these modules must have passed their own tests first: M00, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12, M13, M14, M15, M16, M17, M18, M19, M20, M21, M22, M23, M24, M25, M26, M27, M28, M29, M30, M31, D01
+  how a test runs: each image is built (BOOT, SYS, every game module, the frame-sync patch and fixture, no
+  TESTRUN and no command list), booted in v86, and its serial text, screenshots and speaker events are compared
+  with what the model (tools/model, written from DESIGN.md) computes for the same commands.
+  3 image(s):
+
+  image 'title': the game's own level and the title screen: the camera turns by 1 in every frame, nothing else happens
+      contains: M00, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12, M13, M14, M15, M16, M17, M18, M19, M20, M21, M22, M23, M24, M25, M26, M27, M28, M29, M30, M31, D01, M01
+      frame sync: PRESENT's WAIT_TICK stub (8 bytes at 0x8310, patched from wait_tick_patch.hex) jumps to frame_sync.hex at 0xA700: when FRAME is below the limit 20 it sends 'S ' and FRAME in hex and a newline and waits for the runner's G; at the limit it halts through SYS.HALT
+      MAIN's other calls are real (PACE_INIT and COPY run PRESENT's own code)
+      expected serial text: BDFVP, then 'S 00000000' ... 'S 00000013' (one line per frame, 20 in all), then the HALT text
+      no keys are sent
+      screenshot 'frame0' at sync 1: what frame 0 drew (title; CRYSTALS 0 of 7), 320x200 pixels, 53 distinct colour(s), every pixel compared in real colours
+      screenshot 'frame1' at sync 2: what frame 1 drew (title; CRYSTALS 0 of 7), 320x200 pixels, 53 distinct colour(s), every pixel compared in real colours
+      screenshot 'frame8' at sync 9: what frame 8 drew (title; CRYSTALS 0 of 7), 320x200 pixels, 53 distinct colour(s), every pixel compared in real colours
+      screenshot 'frame18' at sync 19: what frame 18 drew (title; CRYSTALS 0 of 7), 320x200 pixels, 53 distinct colour(s), every pixel compared in real colours
+      speaker: 1 event(s) expected, per frame: frame 0: off
+      time limits: 66600 ms in all (60000 ms to start + 300 ms a frame + 150 ms a screenshot), 30000 ms without serial output
+
+  image 'cycle': a whole game in a test level of 3 crystals: title, Enter, walk and turn, mine every crystal, the gate opens, walk through it, the escaped screen, Enter, the title with a fresh maze
+      contains: M00, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12, M13, M14, M15, M16, M17, M18, M19, M20, M21, M22, M23, M24, M25, M26, M27, M28, M29, M30, M31, M01; test data in the slot of D01
+      frame sync: PRESENT's WAIT_TICK stub (8 bytes at 0x8310, patched from wait_tick_patch.hex) jumps to frame_sync.hex at 0xA700: when FRAME is below the limit 156 it sends 'S ' and FRAME in hex and a newline and waits for the runner's G; at the limit it halts through SYS.HALT
+      MAIN's other calls are real (PACE_INIT and COPY run PRESENT's own code)
+      expected serial text: BDFVP, then 'S 00000000' ... 'S 0000009B' (one line per frame, 156 in all), then the HALT text
+      keys the runner sends (at the S line of the frame; INPUT reads them in the next frame):
+        at sync 3: Enter down, Enter up
+        at sync 6: Up down (E0 prefix)
+        at sync 28: Up up (E0 prefix)
+        at sync 29: Up down (E0 prefix)
+        at sync 64: Up up (E0 prefix)
+        at sync 65: Right down (E0 prefix)
+        at sync 97: Right up (E0 prefix)
+        at sync 98: Up down (E0 prefix)
+        at sync 120: Up up (E0 prefix)
+        at sync 121: Up down (E0 prefix)
+        at sync 139: Up up (E0 prefix)
+        at sync 145: Enter down, Enter up
+      STATE changes the model expects (frame: before -> after): frame 4: title -> playing; frame 139: playing -> escaped; frame 146: escaped -> title
+      screenshot 'title' at sync 3: what frame 2 drew (title; CRYSTALS 0 of 3), 320x200 pixels, 45 distinct colour(s), every pixel compared in real colours
+      screenshot 'play_start' at sync 6: what frame 5 drew (playing; CRYSTALS 0 of 3), 320x200 pixels, 47 distinct colour(s), every pixel compared in real colours
+      screenshot 'mined_1' at sync 29: what frame 28 drew (playing; CRYSTALS 1 of 3), 320x200 pixels, 44 distinct colour(s), every pixel compared in real colours
+      screenshot 'mined_2' at sync 65: what frame 64 drew (playing; CRYSTALS 2 of 3), 320x200 pixels, 29 distinct colour(s), every pixel compared in real colours
+      screenshot 'turned' at sync 98: what frame 97 drew (playing; CRYSTALS 2 of 3), 320x200 pixels, 31 distinct colour(s), every pixel compared in real colours
+      screenshot 'gate_open' at sync 121: what frame 120 drew (playing; CRYSTALS 3 of 3, gate open), 320x200 pixels, 25 distinct colour(s), every pixel compared in real colours
+      screenshot 'escaped' at sync 141: what frame 140 drew (escaped; CRYSTALS 3 of 3, gate open), 320x200 pixels, 10 distinct colour(s), every pixel compared in real colours
+      screenshot 'title_again' at sync 149: what frame 148 drew (title; CRYSTALS 0 of 3), 320x200 pixels, 45 distinct colour(s), every pixel compared in real colours
+      speaker: 9 event(s) expected, per frame: frame 0: off; frame 28: on 1356; frame 33: off; frame 64: on 1356; frame 69: off; frame 120: on 1356, on 2712; frame 139: on 1140, on 1140
+      time limits: 108000 ms in all (60000 ms to start + 300 ms a frame + 150 ms a screenshot), 30000 ms without serial output
+
+  image 'keys': a one-room test level and the input rules: KEYS_HIT cleared on STATE changes, one block per frame, auto-repeat, the M toggle, Enter in the frame the gate is touched, Enter held across a change
+      contains: M00, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12, M13, M14, M15, M16, M17, M18, M19, M20, M21, M22, M23, M24, M25, M26, M27, M28, M29, M30, M31, M01; test data in the slot of D01
+      frame sync: PRESENT's WAIT_TICK stub (8 bytes at 0x8310, patched from wait_tick_patch.hex) jumps to frame_sync.hex at 0xA700: when FRAME is below the limit 45 it sends 'S ' and FRAME in hex and a newline and waits for the runner's G; at the limit it halts through SYS.HALT
+      MAIN's other calls are real (PACE_INIT and COPY run PRESENT's own code)
+      expected serial text: BDFVP, then 'S 00000000' ... 'S 0000002C' (one line per frame, 45 in all), then the HALT text
+      keys the runner sends (at the S line of the frame; INPUT reads them in the next frame):
+        at sync 2: M down, M up
+        at sync 4: Enter down, S down
+        at sync 5: Enter down, S down
+        at sync 7: Enter up
+        at sync 8: M down, M up
+        at sync 10: S up
+        at sync 12: M down
+        at sync 13: M down
+        at sync 15: M up
+        at sync 16: Up down (E0 prefix)
+        at sync 24: Enter down, Enter up
+        at sync 25: Up up (E0 prefix)
+        at sync 30: Enter down
+        at sync 31: Enter down
+        at sync 32: Enter up
+        at sync 36: Enter down, Enter up
+      STATE changes the model expects (frame: before -> after): frame 5: title -> playing; frame 25: playing -> escaped; frame 31: escaped -> title; frame 37: title -> playing
+      screenshot 'title_enter' at sync 5: what frame 4 drew (title; CRYSTALS 0 of 1), 320x200 pixels, 13 distinct colour(s), every pixel compared in real colours
+      screenshot 'first_step' at sync 7: what frame 6 drew (playing; CRYSTALS 0 of 1), 320x200 pixels, 12 distinct colour(s), every pixel compared in real colours
+      screenshot 'map_off' at sync 10: what frame 9 drew (playing; CRYSTALS 0 of 1), 320x200 pixels, 9 distinct colour(s), every pixel compared in real colours
+      screenshot 'mined' at sync 11: what frame 10 drew (playing; CRYSTALS 1 of 1, gate open), 320x200 pixels, 9 distinct colour(s), every pixel compared in real colours
+      screenshot 'map_on' at sync 14: what frame 13 drew (playing; CRYSTALS 1 of 1, gate open), 320x200 pixels, 11 distinct colour(s), every pixel compared in real colours
+      screenshot 'escaped' at sync 28: what frame 27 drew (escaped; CRYSTALS 1 of 1, gate open), 320x200 pixels, 9 distinct colour(s), every pixel compared in real colours
+      screenshot 'title_held_enter' at sync 34: what frame 33 drew (title; CRYSTALS 0 of 1), 320x200 pixels, 13 distinct colour(s), every pixel compared in real colours
+      screenshot 'fresh_game' at sync 39: what frame 38 drew (playing; CRYSTALS 0 of 1), 320x200 pixels, 12 distinct colour(s), every pixel compared in real colours
+      speaker: 6 event(s) expected, per frame: frame 0: off; frame 10: on 1356, on 2712; frame 25: on 1140, on 1140; frame 44: off
+      time limits: 74700 ms in all (60000 ms to start + 300 ms a frame + 150 ms a screenshot), 30000 ms without serial output
 ```
 
-So there is no pass or fail from the tools for this module. Do the following, and report exactly this:
+**What each image checks.**
 
-1. `tools/build lint src/M01.hex` must pass (size within 1,024 bytes, whole bytes). Fix every error.
-2. Desk-check against section 5, one step at a time, with `tools/build ruler src/M01.hex`. Tick each item off in your report:
+- `title`: the real level (D01 from `src/`, `tests/level/game.txt`), no keys, 20 frames. The S lines count 0 to 19 without a gap or a repeat (so WAIT_TICK is called once per frame and FRAME += 1 once), the set-up leaves the textures, palette and level right (the first picture is exact), ANGLE grows by 1 per frame (frames 0, 1, 8 and 18 are different pictures), only the title block runs (no crystal, no sound: the only speaker event is the speaker-off before the first S line).
+- `cycle`: a test level of 3 crystals in D01's slot (the room is 6 x 3 cells, `cycle_level()` in `m01.py`). Enter on the title starts the game (frame 4), Up held walks east and mines crystal 1 (beep 1356 for 6 frames) and 2, Right held for 32 frames turns 90 degrees, Up walks south and mines crystal 3 (beep 1356, then 2712 for 30 frames, the gate opens, `THE GATE IS OPEN`), walking on touches the open gate (frame 139, beep 1140, STATE = 2), the escaped screen is shown, Enter gives a fresh title (frame 146, the 3 crystals are back). 8 screenshots compare the whole picture of each step.
+- `keys`: a corridor level (`keys_level()`): one crystal west, the gate east. It checks the rules of MAIN's loop: a tap of M on the title and then Enter held together with S (frame 5 is the title's last frame: the player must not have moved in frame 5, and the stale M must be cleared by the STATE change, so the map stays on); auto-repeat makes of Enter, S and M change nothing; M hits toggle the map once each (frames 9 and 13); the crystal is mined in frame 10 (two beeps in one frame); Enter tapped in frame 25, the very frame the gate is touched, must not skip the escaped screen (KEYS_HIT cleared on the change); Enter held across escaped -> title (frame 31) must not start the game again at once (the held key makes no new hit); a later tap starts a fresh game (frame 37). If MAIN ran two blocks in a frame, or forgot the clearing, a screenshot, a beep frame or a STATE change comes a frame early or late.
+
+**Run it.** `tools/test M01` runs the three images; `tools/test M01 --image keys` runs one. Run folders, `report.txt` and the pass record are in `build/`, as for every test. The time limits are MAIN's own (60 s to start + 300 ms a frame + 150 ms a screenshot, 10 s without serial output; DESIGN.md section 10), not the 30 s of other tests; they are printed in the plan above. `tools/test --selftest M01` checks the test itself against a simulated perfect run and mutations (it does not need `src/M01.hex`).
+
+**How to read a failure.** The report names the first thing that differs, in this order of meaning:
+
+- `WRONG OUTPUT ... S lines`: `expected S 00000005, got S 00000006` means a frame was skipped (MAIN reached WAIT_TICK twice without the fixture seeing a frame, or FRAME was increased twice); a repeated number means FRAME += 1 is missing. The hint under it names the frame and its STATE.
+- `HANG`: the S lines stop. Nothing at all (the unfinished line is empty or `BDFVP`): MAIN never got to its first WAIT_TICK (set-up, or a callee that does not return). Stops at a frame number: a callee of that frame loops (the hint says the frame's STATE; the playing block calls MOVE, RENDER_FRAME, MINIMAP, HUD_PLAY).
+- `CRASH` (an `X` line): the address says which module: inside 0x7E00 to 0x81FF it is MAIN (offset = address - 0x7E00, look it up on the ruler), otherwise the module of that slot, and the report names it.
+- `SCREENSHOT 'name' (sync n) DIFFERS`: the report gives the number of different pixels, the box around them, the first different pixel with expected and actual colours, and writes `<name>.expected.png` and `<name>.diff.png` beside the screenshot. The name says what the picture should be (`title_enter` = the frame before STATE became 1; `first_step` = the first walking frame; `map_off`, `map_on`; `mined`; `escaped`; `title_held_enter`; `fresh_game`). A picture one step too early or late usually means the wrong block ran or the clearing is wrong.
+- `SPEAKER EVENTS differ between sync a and sync b`: a beep or the speaker-off came in the wrong frame or not at all (a missing beep in `keys` at frame 25 usually means the gate was not touched in that frame: the Enter handling or the clearing changed the order of events).
+- `EXTRA OUTPUT`: something printed after `HALT`.
+
+Real report samples (made with the test's own mutation checks on the `keys` image):
+
+```
+M01 / keys: FAIL
+  checked: BOOT's breadcrumbs BDFVP; 5 screenshot(s), every pixel; speaker events in 22 interval(s)
+1. HANG: the output stops here and nothing more arrives
+   No serial byte arrived for 5000 ms, so the run was stopped. (This sample comes from the selftest's simulated hang, which always says 5000 ms; a real hang of a MAIN image reports its own idle limit, 30000 ms. The idle clock starts at BOOT's last byte, so MAIN's whole set-up and first frame must reach `S 00000000` within 30000 ms too.)
+   last output received: S 00000015 / S 00000016
+   the unfinished line: S 000
+   next expected output: S 00000017\n  (from the S line of frame 23 (STATE 1, playing); if the number repeats FRAME += 1 is missing, if it skips MAIN ran a frame without WAIT_TICK)
+note: screenshot 'escaped' not compared: sync 28 was not reached
+```
+
+```
+M01 / keys: FAIL
+  checked: BOOT's breadcrumbs BDFVP; 46 output piece(s); 7 screenshot(s), every pixel; speaker events in 46 interval(s)
+1. SCREENSHOT 'title_enter' (sync 5) DIFFERS from the expected picture
+   1 of 64000 pixels differ; bounding box x 3-3, y 2-2
+   row 2, x 3: expected index 176 (88,40,120) got colour (13,125,45), not in the palette
+   pictures: <run folder>/title_enter.expected.png (expected), <run folder>/title_enter.diff.png (differences in magenta)
+```
+
+```
+M01 / keys: FAIL
+  checked: BOOT's breadcrumbs BDFVP; 46 output piece(s); 8 screenshot(s), every pixel
+1. SPEAKER EVENTS differ between sync 24 and sync 25
+   expected: on (reload 1140, about 1047 Hz), on (reload 1140, about 1047 Hz)
+   got:      on (reload 1140, about 1047 Hz)
+```
+
+(The second beep of the gate touch is real: MOVE calls TOUCH once for each of the two box corners that meet the gate, so the model expects two events.)
+
+**What the tests do not cover.** The real time between frames (WAIT_TICK is replaced by the runner's `G`), and the wrap of FRAME. Pacing is PRESENT's own test. Also not covered: the zeroing of the globals and of KEYS/KEYS_HIT at start (v86 memory and the model are already zero, so a missing zeroing cannot be seen); the order of the 13 set-up calls where the order has no visible effect; and a push/pop leak in MAIN's stack (it would only show as a crash after many frames). The desk-check list below is the only guard for these.
+
+**Your report.** Give the output of `tools/test M01` (pass, or the first failure with its report), `tools/build lint src/M01.hex`, the ruler listing of the loop head and of the end of each of the three blocks, the desk-check list below with each item marked, and any place where your code differs from section 6. Use `TEST: tools/test M01` on the TEST line. If the report points at another module (a wrong picture that is clearly the renderer's, for example), say so and do not change that module.
+
+Desk-check (the test does not prove these, because it only runs the frames it plays):
+
    - every CALL is one of the rows of section 4 (copy-compare each address); 13 calls in set-up (PALETTE, MATH, SHADE, 7 textures, PACE_INIT, LEVEL_INIT, CAMERA);
    - the loop: INPUT; title block 3 calls (+2 after Enter); playing block 4 calls; escaped block 2 calls (+1 after Enter); tail 3 calls;
    - the two `rep stosd` counts are 38 = 26 00 00 00 from 04 10 00 00 and 64 = 40 00 00 00 from 00 11 00 00; the clearing count is 32 = 20 00 00 00 from 80 11 00 00;
    - every short jump lands on the first byte of an instruction (compare with the ruler offsets); the long jump goes to the loop head (expected 0x7E86 if your sizes match section 6);
    - no push, pop, ret or E8 anywhere.
-3. In your report, give: `RESULT: written, untested` (never `passed`), the lint output, the ruler listing of the loop head and of the end of each of the three blocks (offsets), the desk-check list above with each item marked, and any place where your code differs from section 6. Write `TEST: none (no tools/model/tests/m01.py)` on the TEST line.
 
-**What the first full-image run should show** (the orchestrator does it, not you): the breadcrumbs of BOOT, then a title screen with the maze turning slowly (ANGLE +1 per frame, frames 1 to 3 as in the worked example), Enter gives the playing screen from the next frame on, walking through the open gate gives the escaped screen from the next frame, and Enter there gives a fresh title screen.
+**What the first full-image run should show** is what `cycle` plays: the breadcrumbs of BOOT, then the title screen with the maze turning slowly (ANGLE +1 per frame), Enter gives the playing screen from the next frame on, walking through the open gate gives the escaped screen from the next frame, and Enter there gives a fresh title screen.
 
 If a callee or MAIN executes a bad instruction while the image is booted, BOOT's handler sends an `X` line with the EIP; an address inside 0x7E00 to 0x81FF is MAIN itself (offset = address - 0x7E00, look it up on the ruler), an address in another slot is that module.
 

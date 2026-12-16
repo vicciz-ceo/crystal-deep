@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -715,7 +716,12 @@ class ToolTests(unittest.TestCase):
 
     def test_unknown_module_and_missing_test(self):
         self.assertIn("not a module id", self.run_tool("M99")[1])
-        rc, out = self.run_tool("M01")
+        rc, out = self.run_tool("M01")                       # MAIN has its test now: only its file is missing
+        self.assertEqual(rc, 2)
+        self.assertIn("the module file", out)
+        self.assertIn("is missing", out)
+        with mock.patch.object(TEST_TOOL.tests, "load", return_value=None):
+            rc, out = self.run_tool("M01")
         self.assertEqual(rc, 2)
         self.assertIn("there is no test for M01 MAIN yet", out)
 

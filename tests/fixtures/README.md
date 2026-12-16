@@ -15,13 +15,19 @@ Hand-typed hex (32-bit code, hex digits and whitespace only, one instruction per
 | `bad_df.hex` | 2 (ends 0xA761) | 0xA760 | TESTRUN tests: sets only the direction flag |
 | `bad_x87.hex` | 3 (ends 0xA772) | 0xA770 | TESTRUN tests: leaves only one value on the x87 stack |
 | `bad_esp_up.hex` | 6 (ends 0xA785) | 0xA780 | TESTRUN tests: breaks only ESP (4 higher) |
+| `frame_sync.hex` | 76 (ends 0xA74B) | 0xA700 (the fixture area; the limit dword at 0xA7F8 is data the model writes) | MAIN test (frame sync, section "frame_sync") |
+| `wait_tick_patch.hex` | 8 | 0x8310 (over PRESENT's WAIT_TICK stub, `tools/build image --patch`) | MAIN test |
+| `host/main_standin.hex` | 79 (ends 0x7E4E) | 0x7E00 | validation host only (stand-in MAIN for `validate.py frame`) |
+| `host/present_standin.hex` | 45 (ends 0x832C) | 0x8300 | validation host only (stand-in PRESENT for `validate.py frame`) |
 | `host/boot_host.hex` | 512 | BOOT's slot 0x7C00 | validation host only (stand-in BOOT), not part of any module test |
 | `host/sys_standin.hex` | 203 | 0x8200 | validation host only (stand-in SYS) |
 | `host/call_host.hex` | 261 (ends 0x7F04) | 0x7E00 | validation host only (calls rec, bad, bad_esp, ...) |
-| `host/validate.py` | | | re-runs the validation (see "The validation host") |
+| `host/validate.py` | | | re-runs the validation (`boot`, `sys`, `call`, `frame`; see "The validation host") |
 
 Image command for the BOOT test:
 `tools/build image -o IMG --use M00 --at 0x7E00=tests/fixtures/boot_fixture.hex --at 0x9FFC=tests/fixtures/marker_9ffc.hex --at 0xA000=tests/fixtures/marker_a000.hex --at 0xC3FC=tests/fixtures/marker_c3fc.hex`
+Image command for the MAIN test (`tools/test M01` builds it; `tools/test M01 --describe` says what each image holds): every game module from `src/`, then
+`--patch 0x8310=tests/fixtures/wait_tick_patch.hex` and `--fixture FILE` (a 252-byte file: `frame_sync.hex` at 0xA700 and the limit dword at 0xA7F8, written by the model).
 Image command for the SYS test:
 `tools/build image -o IMG --use M00 --use M02 --at 0x7E00=tests/fixtures/sys_fixture.hex`
 
@@ -111,3 +117,83 @@ Everything below ran in v86 0.4.0 through `tools/run` on the validation host.
 - Video memory 0xAFA00-0xAFFFF (below the 64,000 screen bytes) can be written and read back (it reads 0 at start): T01 and PRESENT's test rely on this for their guard after the picture.
 
 Not yet validated (needs the real modules): the fixtures against the real BOOT (its FONT_PTR value, its drive byte from the BIOS, the real 4th dword of the `X` line), against the real SYS (its stub table; preservation was only checked on stand-ins that use `pushad`/`popad`), and the `C!` line and recovery of the real TESTRUN.
+
+## frame_sync (0xA700) and wait_tick_patch (0x8310): MAIN's frame sync
+
+MAIN's test needs one `S <FRAME>` line per frame and a `G` from the runner before the next frame, without TESTRUN. PRESENT's WAIT_TICK stub (8 bytes at 0x8310) is overwritten by `wait_tick_patch.hex` (`mov ebp, 0xA700; jmp ebp; pad`), so MAIN's own `call WAIT_TICK` goes to `frame_sync.hex`. `tools/build image --patch 0x8310=...` allows this overwrite (the patch must lie entirely inside one placed part, patches must not overlap each other; every other overlap stays refused, and the image listing shows each patch). PACE_INIT and COPY stay the real PRESENT code; the pacing wait is replaced by the runner's `G`, so the frames are not paced (the model does not predict real time).
+
+The fixture compares FRAME (0x1004) with the limit dword at 0xA7F8 (data: the model writes the image's frame count there). At or above the limit it jumps to SYS.HALT (`\nHALT\n`). Below it, it sends `S `, FRAME as 8 hex digits and a newline through SYS, then waits for one COM1 byte (polls port 0x3FD bit 0, reads port 0x3F8; the byte is the runner's `G`) and returns to MAIN. It changes EAX, EDX and EBP, never ESP, the direction flag or the x87 stack. Because BOOT's `P` is followed at once by MAIN's first sync line, the first line of a MAIN run reads `BDFVPS 00000000` (the runner accepts `BDFVP` in front of an `S` line).
+
+Coding sheet of `frame_sync.hex` (one row per hex line; card ids from cards/REFERENCE.md):
+
+| Line | Addr | Instruction in words | Card id | Bytes |
+|---|---|---|---|---|
+| 1 | 0xA700 | mov eax, [FRAME] | R-ABS-LOAD-EAX | A1 04 10 00 00 |
+| 2 | 0xA705 | cmp eax, [0xA7F8] (the limit) | R-ABS-ALU-LOAD | 3B 05 F8 A7 00 00 |
+| 3 | 0xA70B | jb +7 (below the limit: skip the halt jump) | R-JB | 72 07 |
+| 4 | 0xA70D | jmp SYS.HALT (long jump through EBP) | R-JMP-SEQ, R-ENT-SYS-HALT | BD 18 82 00 00 FF E5 |
+| 5 | 0xA714 | mov al, 'S' | R-MOV-IMM8 | B0 53 |
+| 6 | 0xA716 | call SYS.PUTC | R-CALL-SEQ | BD 00 82 00 00 FF D5 |
+| 7 | 0xA71D | mov al, ' ' | R-MOV-IMM8 | B0 20 |
+| 8 | 0xA71F | call SYS.PUTC | R-CALL-SEQ | BD 00 82 00 00 FF D5 |
+| 9 | 0xA726 | mov eax, [FRAME] | R-ABS-LOAD-EAX | A1 04 10 00 00 |
+| 10 | 0xA72B | call SYS.HEX32 | R-CALL-SEQ | BD 08 82 00 00 FF D5 |
+| 11 | 0xA732 | mov al, 0x0A | R-MOV-IMM8 | B0 0A |
+| 12 | 0xA734 | call SYS.PUTC | R-CALL-SEQ | BD 00 82 00 00 FF D5 |
+| 13 | 0xA73B | mov edx, 0x3FD (line status port) | R-PORT-3FD | BA FD 03 00 00 |
+| 14 | 0xA740 | in al, dx (loop head) | R-IN-DX | EC |
+| 15 | 0xA741 | test al, 1 (a byte has arrived) | R-TEST-AL-IMM | A8 01 |
+| 16 | 0xA743 | je 0xA740 (back 5) | R-JE | 74 FB |
+| 17 | 0xA745 | mov edx, 0x3F8 | R-PORT-3F8 | BA F8 03 00 00 |
+| 18 | 0xA74A | in al, dx (read the `G`) | R-IN-DX | EC |
+| 19 | 0xA74B | ret | R-RET | C3 |
+
+Coding sheet of `wait_tick_patch.hex`:
+
+| Line | Addr | Instruction in words | Card id | Bytes |
+|---|---|---|---|---|
+| 1 | 0x8310 | mov ebp, 0xA700; jmp ebp; pad (a stub, as section 6) | R-CONV-STUB | BD 00 A7 00 00 FF E5 CC |
+
+### The frame-sync check without MAIN: `python3 tests/fixtures/host/validate.py frame`
+
+The real BOOT (`src/M00.hex`) and SYS (`src/M02.hex`), the stand-in MAIN and PRESENT below, the patch and the fixture, run through `tools/run` with a plan of 40 frames. It checks: the serial text is `BDFVP`, then `S 00000000` to `S 00000027`, then `\nHALT\n`; the runner answered all 40 S lines (frames without steps at once: the check prints the median and the slowest time between S lines); three keys sent at syncs 3, 6 and 10 arrive (the stand-in reads one scancode byte per frame and fills the screen with `(FRAME + last scancode) & 0xFF`, so the colour in each of 8 screenshots, at syncs 2, 3, 5, 6, 8, 12, 13 and 39, shows which frame and which key it saw); no crash. Result on 2026-12-16: all of it exact, 40 frames in about 1.5 to 1.7 s, median about 5 to 11 ms between S lines.
+
+`host/main_standin.hex` (at 0x7E00, 79 bytes):
+
+| Line | Addr | Instruction in words | Card id | Bytes |
+|---|---|---|---|---|
+| 1 | 0x7E00 | cld | R-CLD | FC |
+| 2 | 0x7E01 | mov dword [FRAME], 0 | R-ABS-MOV-IMM32 | C7 05 04 10 00 00 00 00 00 00 |
+| 3 | 0x7E0B | mov dword [0x5040], 0 (K = the last scancode seen; MAIN's scratch dword) | R-ABS-MOV-IMM32, R-SCR-MAIN | C7 05 40 50 00 00 00 00 00 00 |
+| 4 | 0x7E15 | in al, 0x64 (loop head: keyboard status) | R-IN-IMM | E4 64 |
+| 5 | 0x7E17 | test al, 1 | R-TEST-AL-IMM | A8 01 |
+| 6 | 0x7E19 | je +7 (no byte: skip the read) | R-JE | 74 07 |
+| 7 | 0x7E1B | in al, 0x60 | R-IN-IMM | E4 60 |
+| 8 | 0x7E1D | mov [K], al | R-ABS-STORE-AL | A2 40 50 00 00 |
+| 9 | 0x7E22 | mov eax, [FRAME] | R-ABS-LOAD-EAX | A1 04 10 00 00 |
+| 10 | 0x7E27 | add eax, [K] | R-ABS-ALU-LOAD | 03 05 40 50 00 00 |
+| 11 | 0x7E2D | mov edi, BACKBUF (0x20000) | R-MOV-IMM32 | BF 00 00 02 00 |
+| 12 | 0x7E32 | mov ecx, 64000 | R-MOV-IMM32 | B9 00 FA 00 00 |
+| 13 | 0x7E37 | rep stosb (fill with AL) | R-REP-STOSB | F3 AA |
+| 14 | 0x7E39 | call PRESENT.WAIT_TICK (0x8310) | R-CALL-SEQ | BD 10 83 00 00 FF D5 |
+| 15 | 0x7E40 | call PRESENT.COPY (0x8300) | R-CALL-SEQ | BD 00 83 00 00 FF D5 |
+| 16 | 0x7E47 | inc dword [FRAME] | R-ABS-INC | FF 05 04 10 00 00 |
+| 17 | 0x7E4D | jmp 0x7E15 (back 58) | R-JMP-SHORT | EB C6 |
+
+`host/present_standin.hex` (at 0x8300, 45 bytes; stubs as in section 6, bodies as DESIGN.md section 9 PRESENT; WAIT_TICK's body is only `ret` because the patch replaces its stub):
+
+| Line | Addr | Instruction in words | Card id | Bytes |
+|---|---|---|---|---|
+| 1 | 0x8300 | stub +0 COPY: mov ebp, 0x8318; jmp ebp; pad | R-CONV-STUB | BD 18 83 00 00 FF E5 CC |
+| 2 | 0x8308 | stub +8 PACE_INIT: mov ebp, 0x832B; jmp ebp; pad | R-CONV-STUB | BD 2B 83 00 00 FF E5 CC |
+| 3 | 0x8310 | stub +16 WAIT_TICK: mov ebp, 0x832C; jmp ebp; pad (overwritten by the patch) | R-CONV-STUB | BD 2C 83 00 00 FF E5 CC |
+| 4 | 0x8318 | COPY body: mov esi, BACKBUF | R-MOV-IMM32 | BE 00 00 02 00 |
+| 5 | 0x831D | mov edi, VGA (0xA0000) | R-MOV-IMM32 | BF 00 00 0A 00 |
+| 6 | 0x8322 | mov ecx, 16000 (dwords) | R-MOV-IMM32 | B9 80 3E 00 00 |
+| 7 | 0x8327 | cld | R-CLD | FC |
+| 8 | 0x8328 | rep movsd | R-REP-MOVSD | F3 A5 |
+| 9 | 0x832A | ret | R-RET | C3 |
+| 10 | 0x832B | PACE_INIT body: ret | R-RET | C3 |
+| 11 | 0x832C | WAIT_TICK body: ret | R-RET | C3 |
+
+Like the rest of the validation host these are stand-ins; the first real pass of `tools/test M01` is the real validation of the frame sync with the real PRESENT, MAIN and the full game (the S-line timing with the real code is not known until then).

@@ -119,7 +119,8 @@ function scan(m) {
 }
 
 const CRASH_RE = /X((?: [0-9A-F]{8}){4})$/;
-const SYNC_RE = /^S ([0-9A-F]{8})$/;
+// MAIN's test has no TESTRUN, so the first S line follows BOOT's breadcrumbs on the same line (BDFVPS 00000000)
+const SYNC_RE = /^(?:BDFVP)?S ([0-9A-F]{8})$/;
 
 function onChar(c) {
   if (R.finished) return;
