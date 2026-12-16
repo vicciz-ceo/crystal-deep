@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Crystal Deep</title>
-<meta name="claude:search" content="A playable first-person 3D maze game that runs on an emulated PC inside the page, written entirely as hand-typed x86 machine code bytes. Press Power on, then Enter, and walk a dark cave labyrinth with the arrow keys, WASD or on-screen buttons, mining seven crystal veins to open the gate. It shows a 320 by 200 VGA screen in a monitor housing, deep blue with cyan and gold. Also known as a raycaster maze or a boot-sector style demo.">
+<meta name="claude:search" content="A playable first-person 3D maze game that runs on an emulated PC inside the page, written entirely as hand-typed x86 machine code bytes. Press Power on, then Enter, and walk a dark cave labyrinth with the arrow keys, WASD or on-screen buttons, mining seven crystal veins to open the gate. It shows a 320 by 200 VGA screen in a monitor housing, deep blue with cyan and gold. It is a raycaster maze.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
 <style>
@@ -15,13 +15,13 @@
   --mono:"VT323",ui-monospace,"SF Mono",Menlo,Consolas,"Courier New",monospace;
 }
 :root[data-theme="light"]{
-  --bg:#eaf2fb; --bg2:#dce9f7; --ink:#10223d; --dim:#44597a; --cave:#0b2347; --cyan:#0a8fb0; --gold:#9a6b00;
+  --bg:#eaf2fb; --bg2:#dce9f7; --ink:#10223d; --dim:#44597a; --cave:#0b2347; --cyan:#087a96; --gold:#7d5700;
   --case:#2f4a7a; --case-hi:#4a6aa0; --case-lo:#1a2c4d; --panel:#ffffff; --line:#b4c8e2; --onacc:#ffffff;
   --linkc:#0a6f8b;
 }
 @media (prefers-color-scheme: light){
   :root:not([data-theme]){
-    --bg:#eaf2fb; --bg2:#dce9f7; --ink:#10223d; --dim:#44597a; --cyan:#0a8fb0; --gold:#9a6b00;
+    --bg:#eaf2fb; --bg2:#dce9f7; --ink:#10223d; --dim:#44597a; --cyan:#087a96; --gold:#7d5700;
     --case:#2f4a7a; --case-hi:#4a6aa0; --case-lo:#1a2c4d; --panel:#ffffff; --line:#b4c8e2; --onacc:#ffffff; --linkc:#0a6f8b;
   }
 }
@@ -39,7 +39,7 @@ a:focus-visible,button:focus-visible,.glass:focus-visible{outline:3px solid var(
 .cab{background:linear-gradient(180deg,var(--case-hi),var(--case) 14%,var(--case-lo));border-radius:22px;padding:clamp(10px,2.6vw,22px);
   box-shadow:0 18px 40px rgba(0,0,0,.35),inset 0 2px 0 rgba(255,255,255,.18),inset 0 -6px 0 rgba(0,0,0,.35)}
 .bezel{background:#050a14;border-radius:14px;padding:clamp(8px,2vw,16px);box-shadow:inset 0 0 0 2px #000,inset 0 4px 14px #000}
-.glass{position:relative;aspect-ratio:8/5;background:#000;border-radius:6px;overflow:hidden;outline-offset:6px;cursor:pointer;
+.glass{position:relative;aspect-ratio:4/3;background:#000;border-radius:6px;overflow:hidden;outline-offset:6px;cursor:pointer;
   box-shadow:0 0 0 2px #0d2a52,0 0 28px rgba(79,227,255,.18)}
 #screen_container{position:absolute;inset:0}
 #screen_container canvas{width:100%!important;height:100%!important;image-rendering:crisp-edges;image-rendering:pixelated;display:block}
@@ -54,7 +54,7 @@ a:focus-visible,button:focus-visible,.glass:focus-visible{outline:3px solid var(
 #status{flex:1 1 180px;color:#e6eefb;font-size:16px}
 button{font:600 16px/1.2 system-ui,sans-serif;min-height:44px;min-width:44px;border-radius:12px;border:0;cursor:pointer;color:var(--ink);
   background:var(--panel);box-shadow:inset 0 0 0 2px var(--line);padding:10px 16px;touch-action:manipulation}
-button.primary{background:var(--gold);color:#251a00;box-shadow:inset 0 -4px 0 rgba(0,0,0,.25);padding:10px 24px}
+button.primary{background:#f4c542;color:#251a00;box-shadow:inset 0 -4px 0 rgba(0,0,0,.25);padding:10px 24px}
 button.primary[disabled]{opacity:.6;cursor:default}
 .pad{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;margin-top:16px}
 .dpad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(2,58px);gap:6px}
@@ -133,7 +133,7 @@ pre#bytes:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
   <div><b>Map</b><kbd>M</kbd> shows or hides the minimap</div>
   <div><b>Goal</b>Walk into crystal walls to mine them. Mine all seven, then walk through the glowing gate.</div>
 </div>
-<p class="note" style="margin-top:12px">Click the screen so the keyboard goes to the game, and press <kbd>Tab</kbd> to move on to the buttons. Sound comes from the PC speaker once you press Power on.</p>
+<p class="note" style="margin-top:12px">Click the screen so the keyboard goes to the game, and press <kbd>Tab</kbd> to move on to the buttons. Mining a crystal beeps on the emulated PC speaker; some browsers play sound only after a click on the page.</p>
 
 <h2>How it was made</h2>
 <div class="facts">
@@ -141,8 +141,8 @@ pre#bytes:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
   <div>33<span>parts, typed as hex bytes</span></div>
   <div>5,514<span>bytes in all</span></div>
 </div>
-<p>No assembler, compiler or debugger was used for the game. The game itself is x86 machine code, typed as hexadecimal digits by AI module agents, one part at a time. It boots from its own boot sector with no operating system and draws the maze in 320 by 200 VGA graphics.</p>
-<p>Every part was tested in the emulator against a Python model written from the design. The main part plays the game frame by frame and is compared with the model. A full play-through of the real game (4,502 frames: the title, all seven crystals, the gate, the escaped screen and back to the title) matches the model pixel for pixel, and the game holds 60 frames per second in the emulator. The sizes of the 33 parts, in bytes, from the build listing (5,514 bytes in 33 parts):</p>
+<p>No assembler, compiler or debugger was used for the game. The game itself is x86 machine code, typed as hexadecimal digits by AI module agents, one part at a time. Each agent planned its part on a coding sheet, one line per instruction with its bytes, the way programmers worked by hand before assemblers; no tool turned the sheets into bytes. It boots from its own boot sector with no operating system and draws the maze in 320 by 200 VGA graphics.</p>
+<p>Every part was tested in the emulator against a Python model written from the design. The main part plays the game frame by frame and is compared with the model. A full play-through of the real game (4,502 frames: the title, all seven crystals, the gate, the escaped screen and back to the title) matches the model frame by frame, with 13 screenshots compared pixel by pixel, and the game holds 60 frames per second in the emulator. The sizes of the 33 parts, in bytes, from the build listing (5,514 bytes in 33 parts):</p>
 <ul class="bars" aria-label="Part sizes in bytes">
 <li data-part="M00" data-size="512"><span class="pn">M00 <b>boot</b></span><span class="trk"><i style="width:86.5%"></i></span><span class="sz">512</span></li>
 <li data-part="M01" data-size="362"><span class="pn">M01 <b>main</b></span><span class="trk"><i style="width:61.1%"></i></span><span class="sz">362</span></li>
@@ -181,7 +181,7 @@ pre#bytes:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 <h2>The bytes</h2>
 <p>This is what the module agents typed, and the page boots exactly these bytes.</p>
 <div class="pick"><label for="part">Part</label><select id="part"></select></div>
-<pre id="bytes" tabindex="0" aria-label="Hex bytes of the chosen part" aria-live="polite"></pre>
+<pre id="bytes" tabindex="0" aria-label="Hex bytes of the chosen part"></pre>
 
 <p class="cr" style="margin-top:22px">The page runs the game in the <a href="https://github.com/copy/v86">v86 PC emulator</a> (BSD-2-Clause), through its npm package <a href="https://github.com/giulioz/v86-module">v86 0.4.0</a>, with SeaBIOS and the VGA BIOS (LGPL-3.0). They are loaded from jsDelivr when you press Power on. The whole project, with the design, the tests and the hex files, is public at <a href="https://github.com/vicciz-ceo/crystal-deep">github.com/vicciz-ceo/crystal-deep</a>.</p>
 <!--PROGRAM-->
@@ -289,7 +289,8 @@ async function loadEmulator() {
     return v86;
   } catch (e) {
     attempt++;
-    const err = new Error('The emulator could not be loaded from cdn.jsdelivr.net (' + ((e && e.message) || e) + '). Check the connection; Power on tries again.');
+    console.error(e);
+    const err = new Error('The emulator could not be loaded from cdn.jsdelivr.net. Check the connection, then press Power on to try again.');
     err.load = true; throw err;
   }
 }
@@ -333,9 +334,21 @@ function watchTitle() {
   }, 400);
 }
 
+// If the virtual PC stops (an emulator error, or the program halted), say so plainly. The emulator's instruction
+// counter stops moving then; it is checked every 2 s while the page is visible, after it has been seen moving.
+let lastCount = -1, seenMoving = false, stalls = 0;
+const resetWatch = () => { lastCount = -1; seenMoving = false; stalls = 0; };
+setInterval(() => {
+  if (!running || !emu || document.visibilityState !== 'visible') return;
+  let n;
+  try { n = emu.get_instruction_counter(); } catch (_) { return; }
+  if (n !== lastCount) { if (lastCount !== -1) seenMoving = true; lastCount = n; stalls = 0; return; }
+  if (seenMoving && ++stalls === 2) setStatus('The virtual PC has stopped. Press Restart to start it again.');
+}, 2000);
+
 power.addEventListener('click', () => {
   if (running) {                                 // Restart: reset the virtual PC in place (reload only as a fallback)
-    try { for (const b of [...held]) b.dispatchEvent(new Event('pointercancel')); emu.restart(); glass.focus({ preventScroll: true }); setStatus('Restarted. Press Enter on the title screen.'); }
+    try { for (const b of [...held]) b.dispatchEvent(new Event('pointercancel')); emu.restart(); const r = emu.run(); if (r && r.catch) r.catch(() => {}); resetWatch(); glass.focus({ preventScroll: true }); setStatus('Restarted. Press Enter on the title screen.'); }
     catch (e) { location.reload(); }
     return;
   }
