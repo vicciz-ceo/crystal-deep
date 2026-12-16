@@ -756,15 +756,17 @@ def _compare_shot(shot, entry, run_dir, report):
 
 
 def normalize_speaker(events, from_t):
-    """The program's speaker events after from_t as ('on', reload) / ('off',) with their times: an enable becomes
-    ('on', reload of the last update before it), a disable becomes ('off',)."""
+    """The program's speaker events from from_t on as ('on', reload) / ('off',) with their times: an enable becomes
+    ('on', reload of the last update before it), a disable becomes ('off',). from_t is the time of BOOT's last
+    breadcrumb byte; the runner's clock has 0.1 ms steps, and MAIN switches the speaker off within microseconds of
+    that byte, so an event with the same time stamp is the program's (BOOT itself never touches the speaker)."""
     out = []
     last = None
     for e in events:
         ev = e["event"]
         if ev == "update":
             last = (e.get("args") or [0, 0])[1]
-        elif e["t"] > from_t:
+        elif e["t"] >= from_t:
             if ev == "enable":
                 out.append((e["t"], ("on", testrun.normalize_reload(last if last is not None else 0))))
             elif ev == "disable":
