@@ -1,0 +1,156 @@
+# DESIGN.md v0.3 amendments of the card: R-CALL-MEM (8B 2D <addr32> FF D5), R-ESP-LOAD (8B 25 <addr32>), the scratch blocks
+# of section 1.1a (R-SCR-*, R-SCR-DWORD, R-SCR-FIXTURE) and the rewritten R-CONV-REGS. Typed by hand from the card's bytes;
+# results predicted from the meaning of the instructions. The 10-tables.snip file runs every cell of the R-SCR table.
+
+# routines to call (R-MOV-IMM32 then C3): A sets EBX, B sets ECX, D sets EAX; E (pop ebp, pop eax, jmp ebp) leaves ESP 4 higher
+place C280 BB 5A 00 00 00 C3
+place C2A0 B9 A5 00 00 00 C3
+place C2C0 5D 58 FF E5
+place C2E0 B8 AA 00 00 00 C3
+
+# R-CALL-MEM: the slot at 0x5800 holds 0xC280 (routine A): mov ebp,[5800]; call ebp runs it. 8B C5 = mov eax, ebp shows EBP = the target.
+snippet amend-callmem-routine-a
+ids R-CALL-MEM R-ABS-MOV-IMM32 R-CALL-EBP R-RET R-WARN-ESPEBP
+hex C7 05 00 58 00 00 80 C2 00 00
+hex 8B 2D 00 58 00 00 FF D5
+hex 8B C5 C3
+watch 5800 1
+expect EAX=C280 EBX=5A [5800]=C280
+end
+# the same bytes with the slot holding 0xC2A0 (routine B): ECX changes, EBX does not, so the target really comes from memory
+snippet amend-callmem-routine-b
+ids R-CALL-MEM R-ABS-MOV-IMM32 R-CALL-EBP R-RET
+hex C7 05 00 58 00 00 A0 C2 00 00
+hex 8B 2D 00 58 00 00 FF D5
+hex 8B C5 C3
+watch 5800 1
+expect EAX=C2A0 ECX=A5 [5800]=C2A0
+end
+# one slot, changed between two identical calls: first routine A (EBX), then routine B (ECX); each ran exactly once
+snippet amend-callmem-slot-changed
+ids R-CALL-MEM R-ABS-MOV-IMM32 R-CALL-EBP R-RET
+hex C7 05 04 58 00 00 80 C2 00 00
+hex 8B 2D 04 58 00 00 FF D5
+hex C7 05 04 58 00 00 A0 C2 00 00
+hex 8B 2D 04 58 00 00 FF D5
+hex 8B C5 C3
+watch 5804 1
+expect EAX=C2A0 EBX=5A ECX=A5 [5804]=C2A0
+end
+# the slot is read at the time of the call: the target is stored by EAX (A3 into the slot of RAY_DDA's scratch block) and called through it
+snippet amend-callmem-slot-in-scratch
+ids R-CALL-MEM R-SCR-RAY_DDA R-ABS-STORE-EAX R-MOV-IMM32 R-CALL-EBP R-RET
+hex B8 80 C2 00 00 A3 08 55 00 00
+hex 8B 2D 08 55 00 00 FF D5
+hex 8B C5 C3
+watch 5508 1
+expect EAX=C280 EBX=5A [5508]=C280
+end
+# a call through memory leaves ESP as it was (the return address is popped by ret in the routine)
+snippet amend-callmem-esp-unchanged
+ids R-CALL-MEM R-CONV-REGS R-MOV-RR
+hex C7 05 00 58 00 00 A0 C2 00 00
+hex 8B F4 8B 2D 00 58 00 00 FF D5 8B C4 2B C6 C3
+expect ESI=9EFFC EAX=0 EBX=22222222 ECX=A5 FL=*
+end
+
+# R-ESP-LOAD: save ESP (8B F4, store ESI), push two dwords, restore with 8B 25 and return. The driver checks ESP is back to
+# its value and that ret returned to the driver: without the restore ret would pop the pushed ECX (33333333) and crash.
+snippet amend-esp-load-restores
+ids R-ESP-LOAD R-MEM-RULE R-WARN-ESPEBP R-ABS-STORE R-PUSH
+hex 8B F4 89 35 04 58 00 00
+hex 50 51
+hex 8B 25 04 58 00 00
+hex C3
+watch 5804 1
+expect ESI=9EFFC [5804]=9EFFC
+end
+# a call that really breaks ESP, as TESTRUN's CALL op may meet one: routine E (placed below) pops its own return address into EBP and the
+# dword above it into EAX, then jumps back with FF E5, so ESP comes back 4 higher (S+4 = 0x9F000). 8B F4 shows it, 8B 25 restores it.
+snippet amend-esp-load-after-broken-call
+ids R-ESP-LOAD R-CALL-MEM R-MEM-RULE R-WARN-ESPEBP R-ABS-STORE R-POP R-JMP-EBP
+hex C7 05 00 58 00 00 C0 C2 00 00
+hex 8B F4 89 35 04 58 00 00
+hex 8B 2D 00 58 00 00 FF D5
+hex 8B F4
+hex 8B 25 04 58 00 00
+hex C3
+watch 5800 2
+expect EAX=* ESI=9F000 [5800]=C2C0 [5804]=9EFFC
+end
+# a deliberately different value: save S (= ESP), push X at S-4, make the saved value S-4 (sub dword [addr],4), push Y at S-8
+# (so ESP = S-8), load ESP from the slot (ESP = S-4) and pop into EBX: EBX = X (not Y), and ESP is back at S for the ret.
+snippet amend-esp-load-different-value
+ids R-ESP-LOAD R-MEM-RULE R-ABS-ALU-IMM8 R-POP R-PUSH R-ABS-STORE
+hex 8B F4 89 35 04 58 00 00
+hex B8 78 56 34 12 50
+hex 83 2D 04 58 00 00 04
+hex 51
+hex 8B 25 04 58 00 00
+hex 5B C3
+watch 5804 1
+expect EAX=12345678 EBX=12345678 ESI=9EFFC [5804]=9EFF8 FL=*
+end
+# Scratch blocks (section 1.1a). RAY_DDA (M20) block 0x5500: store EAX with A3, clear EAX without touching flags, load it back with A1.
+snippet amend-scr-ray-dda-first-dword
+ids R-SCR-RAY_DDA R-ABS-LOAD-EAX R-ABS-STORE-EAX R-MOV-IMM32
+hex B8 EF BE AD DE A3 00 55 00 00 B8 00 00 00 00 A1 00 55 00 00 C3
+watch 5500 1
+expect EAX=DEADBEEF [5500]=DEADBEEF
+end
+# R-SCR-DWORD: dword 5 of RAY_DDA is at 0x5500 + 4*5 = 0x5514 = bytes 14 55 00 00 (only the first byte changes); the 16 dwords of the block are watched,
+# every other one keeps the driver's pattern
+snippet amend-scr-dword-5
+ids R-SCR-DWORD R-SCR-RAY_DDA R-ABS-LOAD-EAX R-ABS-STORE-EAX
+hex B8 78 56 34 12 A3 14 55 00 00 B8 00 00 00 00 A1 14 55 00 00 C3
+watch 5500 16
+expect EAX=12345678 [5514]=12345678
+end
+# base C0 (PRESENT, M03, 0x50C0): dword 15 = C0 + 3C = FC, address 0x50FC; the next block's first dword 0x5100 is not touched
+snippet amend-scr-dword-15-no-carry
+ids R-SCR-DWORD R-SCR-PRESENT R-SCR-INPUT R-ABS-LOAD-EAX R-ABS-STORE-EAX
+hex B8 EF BE AD DE A3 FC 50 00 00 A1 FC 50 00 00 B8 00 00 00 00 A1 FC 50 00 00 C3
+watch 50F8 3
+expect EAX=DEADBEEF [50FC]=DEADBEEF
+end
+# base 80 (MATH, M06, 0x5180): dword 15 = 80 + 3C = BC; base 40 (PALETTE, M05, 0x5140): dword 15 = 40 + 3C = 7C
+snippet amend-scr-dword-15-bases-40-80
+ids R-SCR-DWORD R-SCR-MATH R-SCR-PALETTE R-ABS-STORE-EAX R-ABS-LOAD
+hex B8 11 22 33 44 A3 BC 51 00 00 B8 55 66 77 88 A3 7C 51 00 00
+hex 8B 1D BC 51 00 00 8B 0D 7C 51 00 00 C3
+watch 517C 17
+expect EAX=88776655 EBX=44332211 ECX=88776655 [51BC]=44332211 [517C]=88776655
+end
+# TESTRUN's block (0x5800-0x58FF): dword 63 = 00 + FC = FC, address 0x58FC; 0x5900 (fixture scratch) is a different area and untouched
+snippet amend-scr-testrun-dword-63
+ids R-SCR-DWORD R-SCR-TESTRUN R-SCR-FIXTURE R-ABS-LOAD-EAX R-ABS-STORE-EAX
+hex B8 EF BE AD DE A3 FC 58 00 00 B8 00 00 00 00 A1 FC 58 00 00 C3
+watch 58F8 3
+expect EAX=DEADBEEF [58FC]=DEADBEEF
+end
+# the first dword of BOOT's block and the last dword of SOUND's block (M31, 0x57C0, dword 15 = FC) sit at the two ends of the module area
+snippet amend-scr-boot-and-sound
+ids R-SCR-BOOT R-SCR-SOUND R-SCR-DWORD R-ABS-LOAD-EAX R-ABS-STORE-EAX
+hex B8 01 00 00 00 A3 00 50 00 00 B8 02 00 00 00 A3 FC 57 00 00
+hex A1 00 50 00 00 8B D8 A1 FC 57 00 00 C3
+watch 57FC 2
+expect EAX=2 EBX=1 [57FC]=2
+end
+
+# R-CONV-REGS: a call may change EAX. Version 1: the value lives in the module's own scratch block (RAY_DDA 0x5500, dword 0).
+snippet amend-conv-regs-scratch
+ids R-CONV-REGS R-SCR-RAY_DDA R-CALL-SEQ R-ABS-STORE-EAX R-ABS-LOAD-EAX
+hex B8 78 56 34 12 A3 00 55 00 00
+hex BD E0 C2 00 00 FF D5
+hex 8B D8 A1 00 55 00 00 C3
+watch 5500 1
+expect EAX=12345678 EBX=AA [5500]=12345678
+end
+# Version 2: push before the call, pop after it (balanced before ret)
+snippet amend-conv-regs-stack
+ids R-CONV-REGS R-PUSH R-POP R-CALL-SEQ
+hex B8 78 56 34 12 50
+hex BD E0 C2 00 00 FF D5
+hex 8B D8 58 C3
+expect EAX=12345678 EBX=AA
+end

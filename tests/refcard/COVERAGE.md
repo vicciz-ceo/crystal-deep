@@ -12,12 +12,25 @@ instruction's meaning (never from its bytes) and the machine's result is compare
   Registers and flags the snippet does not list must be unchanged.
 - `tools/refcheck --text-checks`: formula checks on the card text (every cell of every regular table against its stated formula, the jump tables, the ruler arithmetic,
   the ASCII chart, the section 1 address and byte columns against DESIGN.md).
-- `tools/refcheck --gen-tables`: regenerates `snippets/10-tables.snip` from the card text. The section 1 cells (entry call and jump sequences, stubs, globals, keys, tables,
+- `tools/refcheck --gen-tables`: regenerates `snippets/10-tables.snip` from the card text. The section 1 cells (entry call and jump sequences, scratch blocks, stubs, globals, keys, tables,
   ports) and every cell of both R-JTAB tables are pasted verbatim and run as real code, so a typo in any of those cells fails a run.
+- `snippets/15-amend.snip` (typed by hand, not generated) covers the DESIGN.md v0.3 changes: R-CALL-MEM (`8B 2D <addr32> FF D5`: three routines placed with `place`, two different
+  stored targets, and one slot changed between two identical calls, so a constant target cannot pass; EBP read back with `8B C5`), R-ESP-LOAD (`8B 25 <addr32>`: save ESP with `8B F4` and a
+  store of ESI, push, restore, return: the driver's ESP check and the return to the driver are the proof; a call that leaves ESP 4 higher, shown with `8B F4` and then restored; a
+  different value, S-4 made with `83 2D <addr32> 04`, whose pop into EBX shows which dword ESP points at), the scratch blocks (R-SCR-DWORD: dword 5 of RAY_DDA, dword 15 of blocks
+  with low byte 40, 80 and C0 and dword 63 of TESTRUN, with the neighbours watched where the watch range allows) and R-CONV-REGS (value kept in the scratch block, or pushed and popped, across a call).
+  `10-tables.snip` runs the load and store cell of every R-SCR row.
 - `tools/refcheck --examples`: every backticked plain-hex example in the card must occur byte for byte in a snippet, `r16.hex`, `r16b.hex` or a `place`.
 - `tools/refcheck --coverage`: the table below.
 
-Mutation test: a copy of the card with a wrong CALL ModR/M byte, a wrong store opcode in a global's row, a wrong KEYS_HIT address byte and a wrong R-JTAB cell was checked
+Mutation test 2 (card amendments; one byte of each new form changed in a copy of the card, and the hand-typed snippets retyped from the changed card where the form is typed by hand):
+R-CALL-MEM `8B 2D` to `8B 35` (6 snippets fail: 2 crashes, 4 hangs; 4 text checks fail), R-ESP-LOAD `8B 25` to `8B 15` (3 snippets crash the page; 5 text checks fail), a load cell of
+R-SCR-RAY_DDA (`A1 00 55 00 00` to `A1 00 56 00 00`: `tbl-ld-scr-ray_dda` fails, 1 text check fails), the address bytes of R-SCR-PRESENT (`C0 50` to `C0 51` in all three cells: 2 snippets
+fail, 1 text check fails), the R-SCR-DWORD example (`A1 14 55 00 00` to `A1 15 55 00 00`: 1 text check and `--examples` fail), the R-CALL-MEM example alone (`FF D5` to `FF D6`: `--examples`
+fails) and the old "in memory" wording put back into R-CONV-REGS (2 text checks fail). Every mutation was caught by at least one of the three checks. The mutations were made in copies;
+the real card and snippets were not changed by them.
+
+Mutation test 1: a copy of the card with a wrong CALL ModR/M byte, a wrong store opcode in a global's row, a wrong KEYS_HIT address byte and a wrong R-JTAB cell was checked
 with `REFCHECK_CARD` and `REFCHECK_SNIPDIR` pointing at the copy: the snippet run failed 4 snippets (one per mutation) and `--text-checks` failed 6 checks. Both detect all four.
 
 Files:
@@ -29,18 +42,19 @@ Files:
 - `snippets/06-flow.snip`: 27 snippets
 - `snippets/07-x87.snip`: 39 snippets
 - `snippets/08-ports-special.snip`: 24 snippets
-- `snippets/10-tables.snip`: 613 snippets
+- `snippets/10-tables.snip`: 679 snippets
 - `snippets/11-r16.snip`: 2 snippets
 - `snippets/12-variants.snip`: 2 snippets
 - `snippets/13-prose.snip`: 20 snippets
 - `snippets/14-examples.snip`: 53 snippets
+- `snippets/15-amend.snip`: 16 snippets (DESIGN.md v0.3 amendments: R-CALL-MEM, R-ESP-LOAD, scratch blocks, R-CONV-REGS; hand-typed)
 - `boot.hex`, `driver.hex`, `r16.hex`, `r16b.hex`: hand-typed machine code of the test image (comments after `#`).
 
 ## Result
 
-- Card ids: 429. Named by at least one snippet or text check: 427. Not run: R-CONV-HEX, R-PROBE-BISECT (below).
-- Snippets: 1229, failing: 0. Text checks: 33, failing: 0. Mismatches between the card and the CPU: none found.
-- Card examples (backticked plain hex): 250, of which 247 run byte for byte. The other three are not code sequences or cannot run as written (below).
+- Card ids: 466. Named by at least one snippet or text check: 464. Not run: R-CONV-HEX, R-PROBE-BISECT (below).
+- Snippets: 1311, failing: 0. Text checks: 34, failing: 0. Mismatches between the card and the CPU: none found.
+- Card examples (backticked plain hex): 256, of which 253 run byte for byte. The other three are not code sequences or cannot run as written (below).
 
 ## Not run
 
@@ -57,6 +71,8 @@ Files:
 - Table cells of section 1 and R-JTAB are pasted by a generator, not retyped.
 - The test image has its own boot sector and 7 extra floppy tracks instead of `tools/build image` (its 18432-byte limit is too small for the snippets).
 - A few expectations are arithmetic expressions (for example `$P(0x4008)`); the x87 sine values come from Python's `math.sin`.
+- The scratch-block table is section 1.1a (not 1.2) so that every existing section number of the card (1.2 to 1.6) stays valid for the module cards that cite them.
+- `15-amend.snip` uses the addresses 0x5800-0x5808 (TESTRUN's block, as the card's examples do) and 0x5500 (RAY_DDA's block) in snippets; the refcard image has no TESTRUN or module that owns them.
 - The card's R-JEX example is placed at 0xC100 instead of 0x8400.
 - Hand-typed probes that are not on the card: `sidt`/`sgdt` read-backs (real and protected mode), and the bodies behind the SYS, PRESENT, TEXT and SOUND stubs.
 
@@ -83,7 +99,7 @@ Files:
 | R-CONV-JMP | 40 | 06,10 | 0 |
 | R-CONV-STUB | 22 | 10 | 0 |
 | R-CONV-EBP | 1 | 13 | 0 |
-| R-CONV-REGS | 1 | 13 | 0 |
+| R-CONV-REGS | 4 | 13,15 | 1 |
 | R-CONV-FLAGS | 1 | 07 | 0 |
 | R-CONV-PARAM | 1 | 13 | 0 |
 | R-CONV-HEX | 0 | - | 0 |
@@ -126,6 +142,39 @@ Files:
 | R-ENT-HUD_ESCAPED-HUD_ESCAPED | 2 | 10 | 0 |
 | R-ENT-SOUND-BEEP | 2 | 10 | 0 |
 | R-ENT-SOUND-TICK | 2 | 10 | 0 |
+| R-SCR-BOOT | 3 | 10,15 | 0 |
+| R-SCR-MAIN | 2 | 10 | 0 |
+| R-SCR-SYS | 2 | 10 | 0 |
+| R-SCR-PRESENT | 3 | 10,15 | 0 |
+| R-SCR-INPUT | 3 | 10,15 | 0 |
+| R-SCR-PALETTE | 3 | 10,15 | 0 |
+| R-SCR-MATH | 3 | 10,15 | 0 |
+| R-SCR-SHADE | 2 | 10 | 0 |
+| R-SCR-GLYPH | 2 | 10 | 0 |
+| R-SCR-RECT | 2 | 10 | 0 |
+| R-SCR-TEXT | 2 | 10 | 0 |
+| R-SCR-TEX_STONE | 2 | 10 | 0 |
+| R-SCR-TEX_BRICK | 2 | 10 | 0 |
+| R-SCR-TEX_WOOD | 2 | 10 | 0 |
+| R-SCR-TEX_MOSS | 2 | 10 | 0 |
+| R-SCR-TEX_CRYSTAL | 2 | 10 | 0 |
+| R-SCR-TEX_GATE | 2 | 10 | 0 |
+| R-SCR-TEX_GATE_OPEN | 2 | 10 | 0 |
+| R-SCR-BACKGROUND | 2 | 10 | 0 |
+| R-SCR-RAY_SETUP | 2 | 10 | 0 |
+| R-SCR-RAY_DDA | 6 | 10,15 | 0 |
+| R-SCR-COLUMN_DRAW | 2 | 10 | 0 |
+| R-SCR-RENDER_FRAME | 2 | 10 | 0 |
+| R-SCR-CAMERA | 2 | 10 | 0 |
+| R-SCR-MOVE | 2 | 10 | 0 |
+| R-SCR-MINE | 2 | 10 | 0 |
+| R-SCR-LEVEL_INIT | 2 | 10 | 0 |
+| R-SCR-MINIMAP | 2 | 10 | 0 |
+| R-SCR-HUD_PLAY | 2 | 10 | 0 |
+| R-SCR-HUD_TITLE | 2 | 10 | 0 |
+| R-SCR-HUD_ESCAPED | 2 | 10 | 0 |
+| R-SCR-SOUND | 3 | 10,15 | 0 |
+| R-SCR-TESTRUN | 3 | 10,15 | 0 |
 | R-STUB-SYS | 8 | 10 | 0 |
 | R-STUB-PRESENT | 6 | 10 | 0 |
 | R-STUB-TEXT | 4 | 10 | 0 |
@@ -213,7 +262,7 @@ Files:
 | R-PORT-3C9 | 2 | 08,10 | 0 |
 | R-PORT-3F8 | 2 | 08,10 | 0 |
 | R-PORT-3FD | 2 | 08,10 | 0 |
-| R-MOV-RR | 25 | 01 | 0 |
+| R-MOV-RR | 26 | 01,15 | 0 |
 | R-ADD-RR | 2 | 01 | 0 |
 | R-SUB-RR | 3 | 01,14 | 0 |
 | R-CMP-RR | 8 | 01,14 | 0 |
@@ -231,24 +280,24 @@ Files:
 | R-OR8-RR | 1 | 01 | 0 |
 | R-XOR8-RR | 1 | 01 | 0 |
 | R-TEST8-RR | 3 | 01 | 0 |
-| R-MEM-RULE | 4 | 03,05,13 | 0 |
+| R-MEM-RULE | 7 | 03,05,13,15 | 1 |
 | R-MEM-ESP | 5 | 05,13,14 | 0 |
 | R-MEM-EBP | 4 | 05 | 0 |
-| R-ABS-LOAD-EAX | 2 | 02,13 | 0 |
-| R-ABS-STORE-EAX | 2 | 02,13 | 0 |
+| R-ABS-LOAD-EAX | 8 | 02,13,15 | 0 |
+| R-ABS-STORE-EAX | 10 | 02,13,15 | 0 |
 | R-ABS-LOAD-AL | 1 | 02 | 0 |
 | R-ABS-STORE-AL | 1 | 02 | 0 |
-| R-ABS-LOAD | 4 | 02,05,13,14 | 0 |
-| R-ABS-STORE | 2 | 02,14 | 0 |
+| R-ABS-LOAD | 5 | 02,05,13,14,15 | 0 |
+| R-ABS-STORE | 5 | 02,14,15 | 0 |
 | R-ABS-LOAD-B | 2 | 02,14 | 0 |
 | R-ABS-STORE-B | 2 | 02,14 | 0 |
 | R-ABS-MOVZX-B | 2 | 02,14 | 0 |
 | R-ABS-MOVZX-W | 1 | 02 | 0 |
 | R-ABS-MOVSX-B | 2 | 02,14 | 0 |
 | R-ABS-MOVSX-W | 2 | 02,14 | 0 |
-| R-ABS-MOV-IMM32 | 2 | 02,13 | 0 |
+| R-ABS-MOV-IMM32 | 5 | 02,13,15 | 0 |
 | R-ABS-MOV-IMM8 | 2 | 02,08 | 0 |
-| R-ABS-ALU-IMM8 | 4 | 02 | 0 |
+| R-ABS-ALU-IMM8 | 5 | 02,15 | 0 |
 | R-ABS-ALU-IMM32 | 3 | 02 | 0 |
 | R-ABS-ALU-IMM8-B | 2 | 02 | 0 |
 | R-ABS-INC | 1 | 02 | 0 |
@@ -289,7 +338,7 @@ Files:
 | R-LEA-SIB1 | 1 | 03 | 0 |
 | R-LEA-SIB2 | 10 | 03 | 0 |
 | R-LEA-SIB0 | 1 | 03 | 0 |
-| R-MOV-IMM32 | 5 | 04,13,14 | 0 |
+| R-MOV-IMM32 | 7 | 04,13,14,15 | 0 |
 | R-MOV-IMM8 | 2 | 04,13 | 0 |
 | R-ALU-IMM8 | 18 | 04,14 | 0 |
 | R-ALU-IMM32 | 17 | 04,14 | 0 |
@@ -354,8 +403,8 @@ Files:
 | R-MOVSX-W | 7 | 04,05,14 | 0 |
 | R-INC | 4 | 05 | 0 |
 | R-DEC | 4 | 05 | 0 |
-| R-PUSH | 3 | 05 | 0 |
-| R-POP | 2 | 05 | 0 |
+| R-PUSH | 6 | 05,15 | 0 |
+| R-POP | 5 | 05,15 | 0 |
 | R-PUSHAD | 3 | 05 | 0 |
 | R-POPAD | 3 | 05 | 0 |
 | R-PUSHFD | 2 | 05,08 | 0 |
@@ -407,11 +456,13 @@ Files:
 | R-X87-FSIN | 25 | 07 | 0 |
 | R-X87-FNSTENV | 5 | 07 | 0 |
 | R-X87-FISTP-SIB | 2 | 07 | 0 |
-| R-CALL-SEQ | 43 | 06,10,13 | 0 |
+| R-CALL-SEQ | 45 | 06,10,13,15 | 0 |
 | R-JMP-SEQ | 40 | 06,10 | 0 |
-| R-CALL-EBP | 2 | 06,13 | 0 |
-| R-JMP-EBP | 1 | 06 | 0 |
-| R-RET | 2 | 06 | 0 |
+| R-CALL-MEM | 6 | 15 | 1 |
+| R-ESP-LOAD | 3 | 15 | 1 |
+| R-CALL-EBP | 6 | 06,13,15 | 0 |
+| R-JMP-EBP | 2 | 06,15 | 0 |
+| R-RET | 6 | 06,15 | 0 |
 | R-JMP-SHORT | 131 | 06,08,10 | 0 |
 | R-LOOP | 130 | 06,10 | 0 |
 | R-HLT | 1 | 08 | 0 |
@@ -438,7 +489,7 @@ Files:
 | R-WARN-BYTEREG | 3 | 13 | 0 |
 | R-WARN-DWORDIO | 5 | 08 | 0 |
 | R-WARN-DIR | 3 | 13 | 0 |
-| R-WARN-ESPEBP | 1 | 13 | 0 |
+| R-WARN-ESPEBP | 4 | 13,15 | 1 |
 | R16-NOTE | 1 | 11 | 0 |
 | R16-SAME | 1 | 11 | 0 |
 | R16-SEG-LOAD | 2 | 11 | 0 |
@@ -485,6 +536,8 @@ Files:
 | R-PROBE-BISECT | 0 | - | 0 |
 | R-PROBE-FILL | 3 | 08 | 0 |
 | R-USE-REGS | 0 | - | 1 |
+| R-SCR-DWORD | 5 | 15 | 1 |
+| R-SCR-FIXTURE | 1 | 15 | 1 |
 | R-RR-TABLE | 49 | 01,13 | 2 |
 | R-MEM-MODRM | 2 | 03 | 1 |
 | R-MEM-DISP | 20 | 03 | 1 |
@@ -503,3 +556,5 @@ Files:
 | R-JEX | 2 | 06 | 1 |
 | R-ASCII-NL | 0 | - | 1 |
 | R-SHRD-TABLE | 36 | 04,05 | 1 |
+
+not named by any snippet or text check: 2: R-CONV-HEX R-PROBE-BISECT

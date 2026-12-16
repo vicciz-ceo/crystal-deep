@@ -1907,6 +1907,369 @@ hex B8 EF BE AD DE A3 00 F0 09 00 C3
 watch 9F000 1
 expect EAX=DEADBEEF [9F000]=DEADBEEF
 end
+snippet tbl-ld-scr-boot
+ids R-SCR-BOOT
+hex A1 00 50 00 00 C3
+expect EAX=D0005000
+end
+snippet tbl-st-scr-boot
+ids R-SCR-BOOT
+hex B8 EF BE AD DE A3 00 50 00 00 C3
+watch 5000 1
+expect EAX=DEADBEEF [5000]=DEADBEEF
+end
+snippet tbl-ld-scr-main
+ids R-SCR-MAIN
+hex A1 40 50 00 00 C3
+expect EAX=D0005040
+end
+snippet tbl-st-scr-main
+ids R-SCR-MAIN
+hex B8 EF BE AD DE A3 40 50 00 00 C3
+watch 5040 1
+expect EAX=DEADBEEF [5040]=DEADBEEF
+end
+snippet tbl-ld-scr-sys
+ids R-SCR-SYS
+hex A1 80 50 00 00 C3
+expect EAX=D0005080
+end
+snippet tbl-st-scr-sys
+ids R-SCR-SYS
+hex B8 EF BE AD DE A3 80 50 00 00 C3
+watch 5080 1
+expect EAX=DEADBEEF [5080]=DEADBEEF
+end
+snippet tbl-ld-scr-present
+ids R-SCR-PRESENT
+hex A1 C0 50 00 00 C3
+expect EAX=D00050C0
+end
+snippet tbl-st-scr-present
+ids R-SCR-PRESENT
+hex B8 EF BE AD DE A3 C0 50 00 00 C3
+watch 50C0 1
+expect EAX=DEADBEEF [50C0]=DEADBEEF
+end
+snippet tbl-ld-scr-input
+ids R-SCR-INPUT
+hex A1 00 51 00 00 C3
+expect EAX=D0005100
+end
+snippet tbl-st-scr-input
+ids R-SCR-INPUT
+hex B8 EF BE AD DE A3 00 51 00 00 C3
+watch 5100 1
+expect EAX=DEADBEEF [5100]=DEADBEEF
+end
+snippet tbl-ld-scr-palette
+ids R-SCR-PALETTE
+hex A1 40 51 00 00 C3
+expect EAX=D0005140
+end
+snippet tbl-st-scr-palette
+ids R-SCR-PALETTE
+hex B8 EF BE AD DE A3 40 51 00 00 C3
+watch 5140 1
+expect EAX=DEADBEEF [5140]=DEADBEEF
+end
+snippet tbl-ld-scr-math
+ids R-SCR-MATH
+hex A1 80 51 00 00 C3
+expect EAX=D0005180
+end
+snippet tbl-st-scr-math
+ids R-SCR-MATH
+hex B8 EF BE AD DE A3 80 51 00 00 C3
+watch 5180 1
+expect EAX=DEADBEEF [5180]=DEADBEEF
+end
+snippet tbl-ld-scr-shade
+ids R-SCR-SHADE
+hex A1 C0 51 00 00 C3
+expect EAX=D00051C0
+end
+snippet tbl-st-scr-shade
+ids R-SCR-SHADE
+hex B8 EF BE AD DE A3 C0 51 00 00 C3
+watch 51C0 1
+expect EAX=DEADBEEF [51C0]=DEADBEEF
+end
+snippet tbl-ld-scr-glyph
+ids R-SCR-GLYPH
+hex A1 00 52 00 00 C3
+expect EAX=D0005200
+end
+snippet tbl-st-scr-glyph
+ids R-SCR-GLYPH
+hex B8 EF BE AD DE A3 00 52 00 00 C3
+watch 5200 1
+expect EAX=DEADBEEF [5200]=DEADBEEF
+end
+snippet tbl-ld-scr-rect
+ids R-SCR-RECT
+hex A1 40 52 00 00 C3
+expect EAX=D0005240
+end
+snippet tbl-st-scr-rect
+ids R-SCR-RECT
+hex B8 EF BE AD DE A3 40 52 00 00 C3
+watch 5240 1
+expect EAX=DEADBEEF [5240]=DEADBEEF
+end
+snippet tbl-ld-scr-text
+ids R-SCR-TEXT
+hex A1 80 52 00 00 C3
+expect EAX=D0005280
+end
+snippet tbl-st-scr-text
+ids R-SCR-TEXT
+hex B8 EF BE AD DE A3 80 52 00 00 C3
+watch 5280 1
+expect EAX=DEADBEEF [5280]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_stone
+ids R-SCR-TEX_STONE
+hex A1 C0 52 00 00 C3
+expect EAX=D00052C0
+end
+snippet tbl-st-scr-tex_stone
+ids R-SCR-TEX_STONE
+hex B8 EF BE AD DE A3 C0 52 00 00 C3
+watch 52C0 1
+expect EAX=DEADBEEF [52C0]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_brick
+ids R-SCR-TEX_BRICK
+hex A1 00 53 00 00 C3
+expect EAX=D0005300
+end
+snippet tbl-st-scr-tex_brick
+ids R-SCR-TEX_BRICK
+hex B8 EF BE AD DE A3 00 53 00 00 C3
+watch 5300 1
+expect EAX=DEADBEEF [5300]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_wood
+ids R-SCR-TEX_WOOD
+hex A1 40 53 00 00 C3
+expect EAX=D0005340
+end
+snippet tbl-st-scr-tex_wood
+ids R-SCR-TEX_WOOD
+hex B8 EF BE AD DE A3 40 53 00 00 C3
+watch 5340 1
+expect EAX=DEADBEEF [5340]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_moss
+ids R-SCR-TEX_MOSS
+hex A1 80 53 00 00 C3
+expect EAX=D0005380
+end
+snippet tbl-st-scr-tex_moss
+ids R-SCR-TEX_MOSS
+hex B8 EF BE AD DE A3 80 53 00 00 C3
+watch 5380 1
+expect EAX=DEADBEEF [5380]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_crystal
+ids R-SCR-TEX_CRYSTAL
+hex A1 C0 53 00 00 C3
+expect EAX=D00053C0
+end
+snippet tbl-st-scr-tex_crystal
+ids R-SCR-TEX_CRYSTAL
+hex B8 EF BE AD DE A3 C0 53 00 00 C3
+watch 53C0 1
+expect EAX=DEADBEEF [53C0]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_gate
+ids R-SCR-TEX_GATE
+hex A1 00 54 00 00 C3
+expect EAX=D0005400
+end
+snippet tbl-st-scr-tex_gate
+ids R-SCR-TEX_GATE
+hex B8 EF BE AD DE A3 00 54 00 00 C3
+watch 5400 1
+expect EAX=DEADBEEF [5400]=DEADBEEF
+end
+snippet tbl-ld-scr-tex_gate_open
+ids R-SCR-TEX_GATE_OPEN
+hex A1 40 54 00 00 C3
+expect EAX=D0005440
+end
+snippet tbl-st-scr-tex_gate_open
+ids R-SCR-TEX_GATE_OPEN
+hex B8 EF BE AD DE A3 40 54 00 00 C3
+watch 5440 1
+expect EAX=DEADBEEF [5440]=DEADBEEF
+end
+snippet tbl-ld-scr-background
+ids R-SCR-BACKGROUND
+hex A1 80 54 00 00 C3
+expect EAX=D0005480
+end
+snippet tbl-st-scr-background
+ids R-SCR-BACKGROUND
+hex B8 EF BE AD DE A3 80 54 00 00 C3
+watch 5480 1
+expect EAX=DEADBEEF [5480]=DEADBEEF
+end
+snippet tbl-ld-scr-ray_setup
+ids R-SCR-RAY_SETUP
+hex A1 C0 54 00 00 C3
+expect EAX=D00054C0
+end
+snippet tbl-st-scr-ray_setup
+ids R-SCR-RAY_SETUP
+hex B8 EF BE AD DE A3 C0 54 00 00 C3
+watch 54C0 1
+expect EAX=DEADBEEF [54C0]=DEADBEEF
+end
+snippet tbl-ld-scr-ray_dda
+ids R-SCR-RAY_DDA
+hex A1 00 55 00 00 C3
+expect EAX=D0005500
+end
+snippet tbl-st-scr-ray_dda
+ids R-SCR-RAY_DDA
+hex B8 EF BE AD DE A3 00 55 00 00 C3
+watch 5500 1
+expect EAX=DEADBEEF [5500]=DEADBEEF
+end
+snippet tbl-ld-scr-column_draw
+ids R-SCR-COLUMN_DRAW
+hex A1 40 55 00 00 C3
+expect EAX=D0005540
+end
+snippet tbl-st-scr-column_draw
+ids R-SCR-COLUMN_DRAW
+hex B8 EF BE AD DE A3 40 55 00 00 C3
+watch 5540 1
+expect EAX=DEADBEEF [5540]=DEADBEEF
+end
+snippet tbl-ld-scr-render_frame
+ids R-SCR-RENDER_FRAME
+hex A1 80 55 00 00 C3
+expect EAX=D0005580
+end
+snippet tbl-st-scr-render_frame
+ids R-SCR-RENDER_FRAME
+hex B8 EF BE AD DE A3 80 55 00 00 C3
+watch 5580 1
+expect EAX=DEADBEEF [5580]=DEADBEEF
+end
+snippet tbl-ld-scr-camera
+ids R-SCR-CAMERA
+hex A1 C0 55 00 00 C3
+expect EAX=D00055C0
+end
+snippet tbl-st-scr-camera
+ids R-SCR-CAMERA
+hex B8 EF BE AD DE A3 C0 55 00 00 C3
+watch 55C0 1
+expect EAX=DEADBEEF [55C0]=DEADBEEF
+end
+snippet tbl-ld-scr-move
+ids R-SCR-MOVE
+hex A1 00 56 00 00 C3
+expect EAX=D0005600
+end
+snippet tbl-st-scr-move
+ids R-SCR-MOVE
+hex B8 EF BE AD DE A3 00 56 00 00 C3
+watch 5600 1
+expect EAX=DEADBEEF [5600]=DEADBEEF
+end
+snippet tbl-ld-scr-mine
+ids R-SCR-MINE
+hex A1 40 56 00 00 C3
+expect EAX=D0005640
+end
+snippet tbl-st-scr-mine
+ids R-SCR-MINE
+hex B8 EF BE AD DE A3 40 56 00 00 C3
+watch 5640 1
+expect EAX=DEADBEEF [5640]=DEADBEEF
+end
+snippet tbl-ld-scr-level_init
+ids R-SCR-LEVEL_INIT
+hex A1 80 56 00 00 C3
+expect EAX=D0005680
+end
+snippet tbl-st-scr-level_init
+ids R-SCR-LEVEL_INIT
+hex B8 EF BE AD DE A3 80 56 00 00 C3
+watch 5680 1
+expect EAX=DEADBEEF [5680]=DEADBEEF
+end
+snippet tbl-ld-scr-minimap
+ids R-SCR-MINIMAP
+hex A1 C0 56 00 00 C3
+expect EAX=D00056C0
+end
+snippet tbl-st-scr-minimap
+ids R-SCR-MINIMAP
+hex B8 EF BE AD DE A3 C0 56 00 00 C3
+watch 56C0 1
+expect EAX=DEADBEEF [56C0]=DEADBEEF
+end
+snippet tbl-ld-scr-hud_play
+ids R-SCR-HUD_PLAY
+hex A1 00 57 00 00 C3
+expect EAX=D0005700
+end
+snippet tbl-st-scr-hud_play
+ids R-SCR-HUD_PLAY
+hex B8 EF BE AD DE A3 00 57 00 00 C3
+watch 5700 1
+expect EAX=DEADBEEF [5700]=DEADBEEF
+end
+snippet tbl-ld-scr-hud_title
+ids R-SCR-HUD_TITLE
+hex A1 40 57 00 00 C3
+expect EAX=D0005740
+end
+snippet tbl-st-scr-hud_title
+ids R-SCR-HUD_TITLE
+hex B8 EF BE AD DE A3 40 57 00 00 C3
+watch 5740 1
+expect EAX=DEADBEEF [5740]=DEADBEEF
+end
+snippet tbl-ld-scr-hud_escaped
+ids R-SCR-HUD_ESCAPED
+hex A1 80 57 00 00 C3
+expect EAX=D0005780
+end
+snippet tbl-st-scr-hud_escaped
+ids R-SCR-HUD_ESCAPED
+hex B8 EF BE AD DE A3 80 57 00 00 C3
+watch 5780 1
+expect EAX=DEADBEEF [5780]=DEADBEEF
+end
+snippet tbl-ld-scr-sound
+ids R-SCR-SOUND
+hex A1 C0 57 00 00 C3
+expect EAX=D00057C0
+end
+snippet tbl-st-scr-sound
+ids R-SCR-SOUND
+hex B8 EF BE AD DE A3 C0 57 00 00 C3
+watch 57C0 1
+expect EAX=DEADBEEF [57C0]=DEADBEEF
+end
+snippet tbl-ld-scr-testrun
+ids R-SCR-TESTRUN
+hex A1 00 58 00 00 C3
+expect EAX=D0005800
+end
+snippet tbl-st-scr-testrun
+ids R-SCR-TESTRUN
+hex B8 EF BE AD DE A3 00 58 00 00 C3
+watch 5800 1
+expect EAX=DEADBEEF [5800]=DEADBEEF
+end
 snippet tbl-edx-port-40
 ids R-PORT-40
 hex BA 40 00 00 00 C3

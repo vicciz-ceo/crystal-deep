@@ -572,7 +572,7 @@ def rows_with_id(lines, prefix):
 def parse_design():
     with open(DESIGN) as f:
         text = f.read()
-    d = {"modules": {}, "globals": {}, "scan": {}, "stubs": {}}
+    d = {"modules": {}, "globals": {}, "scan": {}, "stubs": {}, "modids": {}}
     for ln in text.split("\n"):
         m = re.match(r"\| (M\d\d|T01|D01) \| ([A-Z_0-9]+)[^|]*\| (0x[0-9A-F]+) \| [^|]*\| ([^|]*)\|", ln)
         if m:
@@ -581,6 +581,7 @@ def parse_design():
             for em in re.finditer(r"\+(\d+)(?: ([A-Z_0-9]+))?", ent):
                 entries[em.group(2) or name] = int(em.group(1))
             d["modules"][name] = (slot, entries)
+            d["modids"][name] = m.group(1)
         m = re.match(r"\| (0x[0-9A-F]{4}) \| ([A-Z_]+)(?:\[128\])? ", ln)
         if m:
             d["globals"][m.group(2)] = int(m.group(1), 16)
@@ -926,7 +927,77 @@ def text_checks():
         chk(ident, movedx, "BA " + le_text(p), "mov edx")
         want = "E4 %02X / E6 %02X" % (p, p) if p <= 0xFF else "- (port above FF: use DX)"
         chk(ident, io, want, "in/out imm8 cells")
-    res.append(("R-ENT-*/R-STUB-*/R-GLB-*/R-KEY-*/R-TBL-*/R-PORT-*", bad == 0, "section 1 address columns and byte columns: %d cells checked against DESIGN.md and the address arithmetic" % nb))
+    # section 1.1a: scratch blocks (DESIGN.md section 7: Mnn at 0x5000 + 0x40 x nn, TESTRUN 256 bytes at 0x5800, fixtures 0x5900-0x5FFF)
+    sm = re.search(r"module Mnn at (0x[0-9A-F]+) \+ (0x[0-9A-F]+) × nn", d["text"])
+    sbase, sstep = int(sm.group(1), 16), int(sm.group(2), 16)
+    tm = re.search(r"\| (0x[0-9A-F]+)–(0x[0-9A-F]+) \| (\d+) B \| TESTRUN's scratch", d["text"])
+    tbase, tsize = int(tm.group(1), 16), int(tm.group(3))
+    fm = re.search(r"\| (0x[0-9A-F]+)–(0x[0-9A-F]+) \| [^|]*\| scratch for test fixtures", d["text"])
+    fix_lo, fix_hi = int(fm.group(1), 16), int(fm.group(2), 16)
+    scr_rows = rows_with_id(L, "R-SCR-")
+    scr_rows = [r for r in scr_rows if len(r) == 7]
+    want_names = {nm for nm in d["modids"] if d["modids"][nm] != "D01"}
+    got_names = set()
+    nb0, bad0 = nb, bad
+    for r in scr_rows:
+        ident, modc, blk, sizec, ab, ldc, stc = r
+        mid, _, nm = modc.partition(" ")
+        got_names.add(nm)
+        chk(ident, ident, "R-SCR-" + nm, "id from the module name")
+        chk(ident, d["modids"].get(nm), mid, "module id")
+        if mid == "T01":
+            base, size = tbase, tsize
+        else:
+            base, size = sbase + sstep * int(mid[1:]), sstep
+        chk(ident, blk, "0x%04X-0x%04X" % (base, base + size - 1), "block range")
+        chk(ident, sizec, "%d B" % size, "size")
+        chk(ident, ab, le_text(base), "first dword address bytes")
+        chk(ident, [ldc, stc], ["A1 " + ab, "A3 " + ab], "cells")
+    chk("R-SCR-*", got_names, want_names, "set of modules with a scratch row")
+    chk("R-SCR-*", len(scr_rows), len(want_names), "number of scratch rows")
+    # R-SCR-DWORD: dword k at base + 4k, only the first byte changes; every example number recomputed here
+    para = [x for x in L if x.startswith("R-SCR-DWORD:")][0]
+    for mod_nm, k in (("RAY_DDA", 5), ("PRESENT", 15), ("TESTRUN", 63)):
+        mid = d["modids"][mod_nm]
+        base = tbase if mid == "T01" else sbase + sstep * int(mid[1:])
+        ea = base + 4 * k
+        chk("R-SCR-DWORD", (ea >> 8) == (base >> 8), True, "%s dword %d: no carry into the second byte" % (mod_nm, k))
+        chk("R-SCR-DWORD", ("`A1 %s`" % le_text(ea)) in para, True, "%s dword %d example `A1 %s`" % (mod_nm, k, le_text(ea)))
+        chk("R-SCR-DWORD", mod_nm in para, True, "%s named in the example" % mod_nm)
+        chk("R-SCR-DWORD", ("0x%04X" % base) in para, True, "%s base 0x%04X stated" % (mod_nm, base))
+    chk("R-SCR-DWORD", ("address 0x%04X, bytes %s" % (sbase + sstep * 20 + 0x14, le_text(sbase + sstep * 20 + 0x14))) in para, True, "RAY_DDA worked address")
+    chk("R-SCR-DWORD", "`A3 %s`" % le_text(sbase + sstep * 20 + 0x14) in para, True, "RAY_DDA store example")
+    chk("R-SCR-DWORD", all(((b + 4 * k) >> 8) == (b >> 8) for b in [sbase + sstep * n for n in range(32)] for k in range(16))
+        and all(((tbase + 4 * k) >> 8) == (tbase >> 8) for k in range(64)), True, "no block's dword address ever carries")
+    fixp = [x for x in L if x.startswith("R-SCR-FIXTURE:")][0]
+    chk("R-SCR-FIXTURE", ("0x%04X-0x%04X is the workshop's fixture scratch" % (fix_lo, fix_hi)) in fixp, True, "fixture range")
+    chk("R-SCR-FIXTURE", fix_lo == tbase + tsize and fix_hi == 0x5FFF, True, "fixture scratch follows TESTRUN's block")
+    # ESP/EBP exceptions (DESIGN.md section 6 'ESP and EBP'): the same list in the section 2 intro, R-MEM-RULE and R-WARN-ESPEBP
+    pre = re.search(r"- \*\*ESP and EBP\*\*: ([^\n]*)", d["text"]).group(1)
+    for tok in ("8B 25 <addr32>", "8B 2D <addr32> FF D5", "8B F4", "`BC`"):
+        chk("R-ESP-LOAD/R-CALL-MEM", tok.replace("`", "") in pre.replace("`", ""), True, "DESIGN.md names %s" % tok)
+    intro = [x for x in L if x.startswith("Flat protected mode")][0]
+    mem = [x for x in L if x.startswith("| R-MEM-RULE")][0]
+    warn = [x for x in L if x.startswith("| R-WARN-ESPEBP")][0]
+    for ident, text_, toks in (("R-WARN-ESPEBP", warn, ("`BC`", "`8B F4`", "`8B 25 <addr32>`", "`8B 2D <addr32> FF D5`", "`BD <addr32> FF D5`", "`BD <addr32> FF E5`")),
+                               ("R-MEM-RULE", mem, ("`8B F4`", "R-WARN-ESPEBP")),
+                               ("R-USE-INTRO-ESPEBP", intro, ("`BC`", "`8B F4`", "`8B 25 <addr32>`", "TESTRUN", "`8B 2D <addr32> FF D5`"))):
+        for tok in toks:
+            chk(ident, tok in text_, True, "%s names %s" % (ident, tok))
+    chk("R-WARN-ESPEBP", "8B 25" in warn and "TESTRUN" in warn and "BOOT" in warn and "any module" in warn, True, "who may use each exception")
+    cm = [x for x in L if x.startswith("| R-CALL-MEM")][0]
+    el = [x for x in L if x.startswith("| R-ESP-LOAD")][0]
+    chk("R-CALL-MEM", cm.split("|")[3].strip().strip("`"), "8B 2D <addr32> FF D5", "R-CALL-MEM form")
+    chk("R-ESP-LOAD", el.split("|")[3].strip().strip("`"), "8B 25 <addr32>", "R-ESP-LOAD form")
+    chk("R-ESP-LOAD", "TESTRUN only" in el, True, "R-ESP-LOAD says where it is allowed")
+    chk("R-CALL-MEM", "TESTRUN" in cm and "descriptor" in cm, True, "R-CALL-MEM says where it is used")
+    regs = [x for x in L if x.startswith("| R-CONV-REGS")][0]
+    for tok in ("scratch block", "section 1.1a", "on the stack", "`push`", "`pop`", "before the call", "after it", "popped before `ret`", "ESP must come back unchanged"):
+        chk("R-CONV-REGS", tok in regs, True, "R-CONV-REGS contains %r" % tok)
+    chk("R-CONV-REGS", "in memory" not in regs, True, "the old 'keep it in memory' wording is gone")
+    scr_checked = nb - nb0
+    res.append(("R-SCR-DWORD/R-SCR-FIXTURE/R-SCR-*/R-ESP-LOAD/R-CALL-MEM/R-CONV-REGS/R-WARN-ESPEBP/R-MEM-RULE", bad == bad0, "section 1.1a and the ESP/EBP and register rules: %d cells and phrases checked against DESIGN.md sections 6 and 7" % scr_checked))
+    res.append(("R-ENT-*/R-STUB-*/R-GLB-*/R-KEY-*/R-TBL-*/R-PORT-*", bad0 == 0, "section 1 address columns and byte columns: %d cells checked against DESIGN.md and the address arithmetic" % nb0))
     return res
 
 
@@ -1050,6 +1121,15 @@ def gen_tables():
             continue
         snip("tbl-ld-" + tag, [ident], lde + " C3", "EAX=%X" % pattern_dword(a))
         snip("tbl-st-" + tag, [ident], "B8 EF BE AD DE " + ste + " C3", "EAX=DEADBEEF [%X]=DEADBEEF" % a, watch=(a, 1))
+    # --- scratch blocks (1.1a): load cell reads the block's first dword (memory pattern), store cell writes EAX there ---
+    for r in rows_with_id(L, "R-SCR-"):
+        if len(r) != 7:
+            continue
+        ident, modc, blk, sizec, ab, ldc, stc = r
+        a = int(blk.split("-")[0], 16)
+        tag = ident[2:].lower()
+        snip("tbl-ld-" + tag, [ident], ldc + " C3", "EAX=%X" % pattern_dword(a))
+        snip("tbl-st-" + tag, [ident], "B8 EF BE AD DE " + stc + " C3", "EAX=DEADBEEF [%X]=DEADBEEF" % a, watch=(a, 1))
     # --- ports (1.6): the mov edx cells; the in/out cells are run in 11-ports.snip ---
     for r in rows_with_id(L, "R-PORT-"):
         if len(r) != 5:
