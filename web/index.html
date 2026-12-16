@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crystal Deep</title>
+<meta name="claude:search" content="A playable first-person 3D maze game that runs on an emulated PC inside the page, written entirely as hand-typed x86 machine code bytes. Press Power on, then Enter, and walk a dark cave labyrinth with the arrow keys, WASD or on-screen buttons, mining seven crystal veins to open the gate. It shows a 320 by 200 VGA screen in a monitor housing, deep blue with cyan and gold. Also known as a raycaster maze or a boot-sector style demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
+<style>
+:root{
+  --bg:#07101f; --bg2:#0c1a30; --ink:#e6eefb; --dim:#9db0cc; --cave:#0b2347; --cyan:#4fe3ff; --gold:#f4c542;
+  --case:#1a2b4a; --case-hi:#2b4472; --case-lo:#0e1a31; --panel:#0e1d38; --line:#26406b; --onacc:#04202b;
+  --linkc:#7fe9ff;
+  --mono:"VT323",ui-monospace,"SF Mono",Menlo,Consolas,"Courier New",monospace;
+}
+:root[data-theme="light"]{
+  --bg:#eaf2fb; --bg2:#dce9f7; --ink:#10223d; --dim:#44597a; --cave:#0b2347; --cyan:#0a8fb0; --gold:#9a6b00;
+  --case:#2f4a7a; --case-hi:#4a6aa0; --case-lo:#1a2c4d; --panel:#ffffff; --line:#b4c8e2; --onacc:#ffffff;
+  --linkc:#0a6f8b;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme]){
+    --bg:#eaf2fb; --bg2:#dce9f7; --ink:#10223d; --dim:#44597a; --cyan:#0a8fb0; --gold:#9a6b00;
+    --case:#2f4a7a; --case-hi:#4a6aa0; --case-lo:#1a2c4d; --panel:#ffffff; --line:#b4c8e2; --onacc:#ffffff; --linkc:#0a6f8b;
+  }
+}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg)}
+body{margin:0;background:radial-gradient(1200px 500px at 50% -80px,var(--bg2),var(--bg));color:var(--ink);
+  font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+main{max-width:980px;margin:0 auto;padding:20px 14px 56px}
+h1{font:400 clamp(28px,6.75vw,45px)/1.2 var(--mono);color:var(--cyan);margin:4px 0 16px;letter-spacing:0}
+h2{font:400 clamp(18px,4.25vw,23px)/1.3 var(--mono);color:var(--gold);margin:44px 0 14px}
+p{margin:0 0 14px;max-width:68ch;color:var(--dim)}
+a{color:var(--linkc)}
+a:focus-visible,button:focus-visible,.glass:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+
+.cab{background:linear-gradient(180deg,var(--case-hi),var(--case) 14%,var(--case-lo));border-radius:22px;padding:clamp(10px,2.6vw,22px);
+  box-shadow:0 18px 40px rgba(0,0,0,.35),inset 0 2px 0 rgba(255,255,255,.18),inset 0 -6px 0 rgba(0,0,0,.35)}
+.bezel{background:#050a14;border-radius:14px;padding:clamp(8px,2vw,16px);box-shadow:inset 0 0 0 2px #000,inset 0 4px 14px #000}
+.glass{position:relative;aspect-ratio:8/5;background:#000;border-radius:6px;overflow:hidden;outline-offset:6px;cursor:pointer;
+  box-shadow:0 0 0 2px #0d2a52,0 0 28px rgba(79,227,255,.18)}
+#screen_container{position:absolute;inset:0}
+#screen_container canvas{width:100%!important;height:100%!important;image-rendering:crisp-edges;image-rendering:pixelated;display:block}
+#screen_container>div{display:none}
+#hint{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;
+  font:400 clamp(10px,2.6vw,16px)/1.8 ui-monospace,"SF Mono",Menlo,Consolas,"Courier New",monospace;color:#7fe9ff;
+  background:radial-gradient(ellipse at 50% 40%,#10346b,#07142b 70%)}
+#hint small{display:block;font:400 clamp(10px,2.4vw,13px)/1.5 system-ui,sans-serif;color:#a9c0e4;margin-top:10px}
+.under{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.led{width:12px;height:12px;border-radius:50%;background:#3a4560;box-shadow:inset 0 0 0 1px rgba(0,0,0,.5);flex:none}
+.on .led{background:#47f58f;box-shadow:0 0 10px #47f58f}
+#status{flex:1 1 180px;color:#e6eefb;font-size:16px}
+button{font:600 16px/1.2 system-ui,sans-serif;min-height:44px;min-width:44px;border-radius:12px;border:0;cursor:pointer;color:var(--ink);
+  background:var(--panel);box-shadow:inset 0 0 0 2px var(--line);padding:10px 16px;touch-action:manipulation}
+button.primary{background:var(--gold);color:#251a00;box-shadow:inset 0 -4px 0 rgba(0,0,0,.25);padding:10px 24px}
+button.primary[disabled]{opacity:.6;cursor:default}
+.pad{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;margin-top:16px}
+.dpad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(2,58px);gap:6px}
+.dpad button,.acts button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  background:#0e1d38;color:#e6eefb;box-shadow:inset 0 0 0 2px #35568f,inset 0 -4px 0 rgba(0,0,0,.4);display:grid;place-items:center;padding:0}
+.dpad button.down,.acts button.down{background:var(--cyan);color:var(--onacc);box-shadow:none}
+.dpad .u{grid-column:2;grid-row:1}.dpad .l{grid-column:1;grid-row:2}.dpad .d{grid-column:2;grid-row:2}.dpad .r{grid-column:3;grid-row:2}
+.dpad svg{width:26px;height:26px;fill:currentColor}
+.acts{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.acts button{min-width:76px;min-height:58px;font-size:16px}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:6px}
+.keys div{background:var(--panel);border-radius:12px;padding:12px 14px;box-shadow:inset 0 0 0 1px var(--line);color:var(--dim);font-size:16px}
+.keys kbd{display:inline-block;font:600 14px/1 ui-monospace,Menlo,Consolas,monospace;color:var(--gold);background:var(--bg);
+  border-radius:6px;padding:5px 7px;box-shadow:inset 0 0 0 1px var(--line);margin:0 2px}
+.keys b{display:block;color:var(--ink);font-weight:600;margin-bottom:4px}
+.facts{display:flex;flex-wrap:wrap;gap:16px 34px;margin:6px 0 20px}
+.facts div{font:400 clamp(23px,5.5vw,33px)/1.2 var(--mono);color:var(--cyan)}
+.facts span{display:block;font:400 14px/1.4 system-ui,sans-serif;color:var(--dim);margin-top:8px}
+ul.bars{list-style:none;margin:0;padding:14px;background:var(--panel);border-radius:14px;box-shadow:inset 0 0 0 1px var(--line);
+  display:grid;gap:5px;font:14px/1.3 ui-monospace,Menlo,Consolas,monospace}
+ul.bars li{display:grid;grid-template-columns:minmax(0,11.5em) 1fr 3.2em;gap:10px;align-items:center;color:var(--dim)}
+ul.bars li b{color:var(--ink);font-weight:400;font-size:13px}
+.trk{display:block;height:12px;background:var(--bg2);border-radius:3px;overflow:hidden}
+.trk i{display:block;height:100%;background:var(--cyan);border-radius:3px}
+.sz{text-align:right;color:var(--gold)}
+ul.bars li[data-part="D01"] .trk i{background:var(--gold)}
+@media (max-width:420px){ul.bars li{grid-template-columns:minmax(0,6.6em) 1fr 2.8em;gap:6px}ul.bars li b{display:none}}
+.note{font-size:14px;color:var(--dim)}
+.pad.hide{display:none}
+.pick{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 12px}
+.pick label{color:var(--ink);font-weight:600}
+select{font:16px/1.2 ui-monospace,Menlo,Consolas,monospace;min-height:44px;max-width:100%;border-radius:12px;border:0;padding:8px 12px;color:var(--ink);
+  background:var(--panel);box-shadow:inset 0 0 0 2px var(--line)}
+select:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+pre#bytes{margin:0;padding:14px;max-height:60vh;overflow:auto;max-width:100%;background:var(--panel);color:var(--ink);border-radius:14px;
+  box-shadow:inset 0 0 0 1px var(--line);font:15px/1.5 ui-monospace,Menlo,Consolas,monospace;tab-size:4}
+pre#bytes:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.cr{font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<h1>Crystal Deep</h1>
+
+<div class="cab" id="cab">
+  <div class="bezel">
+    <div class="glass" id="glass" tabindex="0" role="application" aria-label="Game screen. Click it to give the game the keyboard. Press Tab to leave it.">
+      <div id="screen_container"><div></div><canvas style="display:none"></canvas></div>
+      <div id="hint"><span>Press Power on<small>A 3D maze, running as bare machine code on a virtual PC</small></span></div>
+    </div>
+  </div>
+  <div class="under" id="under">
+    <button id="power" class="primary" type="button">Power on</button>
+    <span class="led" aria-hidden="true"></span>
+    <span id="status" role="status" aria-live="polite">Off</span>
+  </div>
+  <div class="pad" id="pad" aria-label="Touch controls">
+    <div class="dpad">
+      <button class="u" data-sc="E0 48" type="button" aria-label="Move forward"><svg viewBox="0 0 24 24"><path d="M12 4l9 12H3z"/></svg></button>
+      <button class="l" data-sc="E0 4B" type="button" aria-label="Turn left"><svg viewBox="0 0 24 24"><path d="M4 12l12-9v18z"/></svg></button>
+      <button class="d" data-sc="E0 50" type="button" aria-label="Move back"><svg viewBox="0 0 24 24"><path d="M12 20L3 8h18z"/></svg></button>
+      <button class="r" data-sc="E0 4D" type="button" aria-label="Turn right"><svg viewBox="0 0 24 24"><path d="M20 12L8 21V3z"/></svg></button>
+    </div>
+    <span></span>
+    <div class="acts">
+      <button data-sc="1C" type="button" aria-label="Enter, start the game">Enter</button>
+      <button data-sc="32" type="button" aria-label="M, show or hide the map">Map</button>
+    </div>
+  </div>
+</div>
+
+<h2>Keys</h2>
+<div class="keys">
+  <div><b>Move and turn</b><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&larr;</kbd><kbd>&rarr;</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
+  <div><b>Start</b><kbd>Enter</kbd> on the title screen</div>
+  <div><b>Map</b><kbd>M</kbd> shows or hides the minimap</div>
+  <div><b>Goal</b>Walk into crystal walls to mine them. Mine all seven, then walk through the glowing gate.</div>
+</div>
+<p class="note" style="margin-top:12px">Click the screen so the keyboard goes to the game, and press <kbd>Tab</kbd> to move on to the buttons. Sound comes from the PC speaker once you press Power on.</p>
+
+<h2>How it was made</h2>
+<div class="facts">
+  <div>0<span>lines of assembly or high-level source in the game</span></div>
+  <div>33<span>parts, typed as hex bytes</span></div>
+  <div>5,514<span>bytes in all</span></div>
+</div>
+<p>No assembler, compiler or debugger was used for the game. The game itself is x86 machine code, typed as hexadecimal digits by AI module agents, one part at a time. It boots from its own boot sector with no operating system and draws the maze in 320 by 200 VGA graphics.</p>
+<p>Every part was tested in the emulator against a Python model written from the design. The main part plays the game frame by frame and is compared with the model. A full play-through of the real game (4,502 frames: the title, all seven crystals, the gate, the escaped screen and back to the title) matches the model pixel for pixel, and the game holds 60 frames per second in the emulator. The sizes of the 33 parts, in bytes, from the build listing (5,514 bytes in 33 parts):</p>
+<ul class="bars" aria-label="Part sizes in bytes">
+<li data-part="M00" data-size="512"><span class="pn">M00 <b>boot</b></span><span class="trk"><i style="width:86.5%"></i></span><span class="sz">512</span></li>
+<li data-part="M01" data-size="362"><span class="pn">M01 <b>main</b></span><span class="trk"><i style="width:61.1%"></i></span><span class="sz">362</span></li>
+<li data-part="M02" data-size="222"><span class="pn">M02 <b>sys</b></span><span class="trk"><i style="width:37.5%"></i></span><span class="sz">222</span></li>
+<li data-part="M03" data-size="134"><span class="pn">M03 <b>present</b></span><span class="trk"><i style="width:22.6%"></i></span><span class="sz">134</span></li>
+<li data-part="M04" data-size="69"><span class="pn">M04 <b>input</b></span><span class="trk"><i style="width:11.7%"></i></span><span class="sz">69</span></li>
+<li data-part="M05" data-size="95"><span class="pn">M05 <b>palette</b></span><span class="trk"><i style="width:16.0%"></i></span><span class="sz">95</span></li>
+<li data-part="M06" data-size="110"><span class="pn">M06 <b>math</b></span><span class="trk"><i style="width:18.6%"></i></span><span class="sz">110</span></li>
+<li data-part="M07" data-size="47"><span class="pn">M07 <b>shade</b></span><span class="trk"><i style="width:7.9%"></i></span><span class="sz">47</span></li>
+<li data-part="M08" data-size="178"><span class="pn">M08 <b>glyph</b></span><span class="trk"><i style="width:30.1%"></i></span><span class="sz">178</span></li>
+<li data-part="M09" data-size="111"><span class="pn">M09 <b>rect</b></span><span class="trk"><i style="width:18.8%"></i></span><span class="sz">111</span></li>
+<li data-part="M10" data-size="96"><span class="pn">M10 <b>text</b></span><span class="trk"><i style="width:16.2%"></i></span><span class="sz">96</span></li>
+<li data-part="M11" data-size="75"><span class="pn">M11 <b>tex stone</b></span><span class="trk"><i style="width:12.7%"></i></span><span class="sz">75</span></li>
+<li data-part="M12" data-size="75"><span class="pn">M12 <b>tex brick</b></span><span class="trk"><i style="width:12.7%"></i></span><span class="sz">75</span></li>
+<li data-part="M13" data-size="61"><span class="pn">M13 <b>tex wood</b></span><span class="trk"><i style="width:10.3%"></i></span><span class="sz">61</span></li>
+<li data-part="M14" data-size="112"><span class="pn">M14 <b>tex moss</b></span><span class="trk"><i style="width:18.9%"></i></span><span class="sz">112</span></li>
+<li data-part="M15" data-size="87"><span class="pn">M15 <b>tex crystal</b></span><span class="trk"><i style="width:14.7%"></i></span><span class="sz">87</span></li>
+<li data-part="M16" data-size="90"><span class="pn">M16 <b>tex gate</b></span><span class="trk"><i style="width:15.2%"></i></span><span class="sz">90</span></li>
+<li data-part="M17" data-size="55"><span class="pn">M17 <b>tex gate open</b></span><span class="trk"><i style="width:9.3%"></i></span><span class="sz">55</span></li>
+<li data-part="M18" data-size="69"><span class="pn">M18 <b>background</b></span><span class="trk"><i style="width:11.7%"></i></span><span class="sz">69</span></li>
+<li data-part="M19" data-size="177"><span class="pn">M19 <b>ray setup</b></span><span class="trk"><i style="width:29.9%"></i></span><span class="sz">177</span></li>
+<li data-part="M20" data-size="318"><span class="pn">M20 <b>ray dda</b></span><span class="trk"><i style="width:53.7%"></i></span><span class="sz">318</span></li>
+<li data-part="M21" data-size="244"><span class="pn">M21 <b>column draw</b></span><span class="trk"><i style="width:41.2%"></i></span><span class="sz">244</span></li>
+<li data-part="M22" data-size="57"><span class="pn">M22 <b>render frame</b></span><span class="trk"><i style="width:9.6%"></i></span><span class="sz">57</span></li>
+<li data-part="M23" data-size="84"><span class="pn">M23 <b>camera</b></span><span class="trk"><i style="width:14.2%"></i></span><span class="sz">84</span></li>
+<li data-part="M24" data-size="431"><span class="pn">M24 <b>move</b></span><span class="trk"><i style="width:72.8%"></i></span><span class="sz">431</span></li>
+<li data-part="M25" data-size="126"><span class="pn">M25 <b>mine</b></span><span class="trk"><i style="width:21.3%"></i></span><span class="sz">126</span></li>
+<li data-part="M26" data-size="89"><span class="pn">M26 <b>level init</b></span><span class="trk"><i style="width:15.0%"></i></span><span class="sz">89</span></li>
+<li data-part="M27" data-size="211"><span class="pn">M27 <b>minimap</b></span><span class="trk"><i style="width:35.6%"></i></span><span class="sz">211</span></li>
+<li data-part="M28" data-size="194"><span class="pn">M28 <b>hud play</b></span><span class="trk"><i style="width:32.8%"></i></span><span class="sz">194</span></li>
+<li data-part="M29" data-size="221"><span class="pn">M29 <b>hud title</b></span><span class="trk"><i style="width:37.3%"></i></span><span class="sz">221</span></li>
+<li data-part="M30" data-size="140"><span class="pn">M30 <b>hud escaped</b></span><span class="trk"><i style="width:23.6%"></i></span><span class="sz">140</span></li>
+<li data-part="M31" data-size="70"><span class="pn">M31 <b>sound</b></span><span class="trk"><i style="width:11.8%"></i></span><span class="sz">70</span></li>
+<li data-part="D01" data-size="592"><span class="pn">D01 <b>level</b></span><span class="trk"><i style="width:100.0%"></i></span><span class="sz">592</span></li>
+</ul>
+<h2>The bytes</h2>
+<p>This is what the module agents typed, and the page boots exactly these bytes.</p>
+<div class="pick"><label for="part">Part</label><select id="part"></select></div>
+<pre id="bytes" tabindex="0" aria-label="Hex bytes of the chosen part" aria-live="polite"></pre>
+
+<p class="cr" style="margin-top:22px">The page runs the game in the <a href="https://github.com/copy/v86">v86 PC emulator</a> (BSD-2-Clause), through its npm package <a href="https://github.com/giulioz/v86-module">v86 0.4.0</a>, with SeaBIOS and the VGA BIOS (LGPL-3.0). They are loaded from jsDelivr when you press Power on. The whole project, with the design, the tests and the hex files, is public at <a href="https://github.com/vicciz-ceo/crystal-deep">github.com/vicciz-ceo/crystal-deep</a>.</p>
+<!--PROGRAM-->
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const status = $('status'), power = $('power'), glass = $('glass'), hint = $('hint'), cab = $('cab');
+let emu = null, running = false;
+const held = new Set();
+const setStatus = t => { status.textContent = t; };
+
+const sc = s => s.trim().split(/\s+/).map(h => parseInt(h, 16));
+const brk = codes => codes.map((c, i) => (i === codes.length - 1 ? c | 0x80 : c)); // E0 xx -> E0 xx|80
+function send(codes, up) { if (emu && running) emu.keyboard_send_scancodes(up ? brk(codes) : codes); }
+
+// touch buttons: press = make code, release = break code, held while the finger is down
+for (const b of document.querySelectorAll('[data-sc]')) {
+  const codes = sc(b.dataset.sc);
+  const down = e => { e.preventDefault(); if (held.has(b)) return; held.add(b); b.classList.add('down');
+    try { b.setPointerCapture(e.pointerId); } catch (_) {} send(codes, false); };
+  const up = e => { if (!held.has(b)) return; held.delete(b); b.classList.remove('down'); send(codes, true); };
+  b.addEventListener('pointerdown', down);
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  b.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); if (!held.has(b)) { held.add(b); b.classList.add('down'); send(codes, false); } } });
+  b.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); up(e); } });
+}
+addEventListener('blur', () => { for (const b of [...held]) { b.dispatchEvent(new Event('pointercancel')); } });
+
+// Tab must never be swallowed by the emulator's keyboard, so keyboard users can leave the screen
+// (Tab is not a game key). Capture phase, and stop it before the emulator's own window listener sees it.
+for (const ev of ['keydown', 'keyup']) addEventListener(ev, e => { if (e.key === 'Tab') e.stopImmediatePropagation(); }, true);
+
+// arrows and space must not scroll the page while the game is running
+addEventListener('keydown', e => {
+  if (running && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+}, { passive: false });
+glass.addEventListener('pointerdown', () => { if (running) glass.focus({ preventScroll: true }); });
+
+const fromWasmFail = e => 'The emulator could not start here (' + ((e && e.message) || e) + '). This page needs WebAssembly, which this frame may not allow. Try opening it in a normal browser tab.';
+
+// The program: the page builds the floppy from the hex text embedded in it.
+const prog = JSON.parse($('program').textContent);
+function floppy() {
+  const d = new Uint8Array(1474560);                 // pad to 1.44 MB so v86 picks the right geometry
+  d.fill(prog.fill, 0, prog.image_size);
+  for (const p of prog.parts) d.set(p.hex.trim().split(/\s+/).map(h => parseInt(h, 16)), p.address - 0x7C00);
+  return d;
+}
+
+// "The bytes"
+const sel = $('part'), pre = $('bytes');
+for (const p of prog.parts) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.id + ' ' + p.name; sel.appendChild(o); }
+function showPart() {
+  const p = prog.parts.find(x => x.id === sel.value); if (!p) return;
+  const lines = p.hex.replace(/\s+$/, '').split('\n').length;
+  pre.textContent = p.id + ' ' + p.name + ' · 0x' + p.address.toString(16).toUpperCase() + ' · ' + p.size + ' bytes · ' + lines + ' lines\n\n' + p.hex.replace(/\s+$/, '');
+}
+sel.value = 'M00'; sel.addEventListener('change', showPart); showPart();
+
+// Sound: v86 makes its AudioContext when it is constructed, maybe after the click's activation is gone.
+// Record every context and resume them on the next key press or pointer press.
+const audioCtxs = [];
+function trackAudio() {
+  for (const k of ['AudioContext', 'webkitAudioContext']) {
+    const Base = window[k];
+    if (typeof Base !== 'function' || Base.__tracked) continue;
+    try {
+      const Sub = class extends Base { constructor(...a) { super(...a); audioCtxs.push(this); } };
+      Sub.__tracked = true;
+      window[k] = Sub;
+    } catch (_) {}
+  }
+}
+function resumeAudio() {
+  for (const c of audioCtxs) { try { if (c.state === 'suspended') { const r = c.resume(); if (r && r.catch) r.catch(() => {}); } } catch (_) {} }
+}
+addEventListener('pointerdown', resumeAudio, true);
+addEventListener('keydown', resumeAudio, true);
+
+// The emulator comes from jsDelivr at run time.
+const CDN = 'https://cdn.jsdelivr.net/npm/v86@0.4.0/build/';
+let attempt = 0, v86 = null;
+function fromB64(b) { const s = atob(b), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+let fetchWrapped = false;
+function wrapFetch() {
+  if (fetchWrapped) return; fetchWrapped = true;
+  const netFetch = window.fetch.bind(window);
+  // v86's binaries.js reads its embedded files with fetch("data:..."); decode those here, send the rest on
+  window.fetch = (u, o) => typeof u === 'string' && u.startsWith('data:')
+    ? Promise.resolve(new Response(fromB64(u.slice(u.indexOf(',') + 1)))) : netFetch(u, o);
+}
+async function loadEmulator() {
+  if (v86) return v86;
+  globalThis.DEBUG = false;
+  wrapFetch();
+  const q = attempt ? '?retry=' + attempt : '';
+  setStatus('Downloading the emulator from jsDelivr (about 2.9 MB)...');
+  try {
+    const bins = await import(CDN + 'binaries.js' + q);
+    const mod = await import(CDN + 'index.js' + q);
+    const [wasm, bios, vga] = await Promise.all([bins.v86WASM, bins.seabios, bins.vgabios]);
+    v86 = { mod, wasm, bios, vga };
+    return v86;
+  } catch (e) {
+    attempt++;
+    const err = new Error('The emulator could not be loaded from cdn.jsdelivr.net (' + ((e && e.message) || e) + '). Check the connection; Power on tries again.');
+    err.load = true; throw err;
+  }
+}
+
+async function boot() {
+  power.disabled = true;
+  try {
+    if (typeof WebAssembly !== 'object') throw new Error('WebAssembly is not available');
+    const { mod, wasm, bios, vga } = await loadEmulator();
+    setStatus('Starting the virtual PC...');
+    const module = await WebAssembly.compile(wasm);  // fail clearly if the wasm cannot be compiled in this frame
+    const disk = floppy();
+    trackAudio();
+    emu = new mod.V86Starter({
+      wasm_fn: async env => (await WebAssembly.instantiate(module, env)).exports,
+      memory_size: 32 << 20, vga_memory_size: 2 << 20,
+      screen_container: $('screen_container'),
+      bios: { buffer: bios }, vga_bios: { buffer: vga }, fda: { buffer: disk.buffer },
+      autostart: true, disable_mouse: true,
+    });
+    emu.add_listener('emulator-started', () => {});
+    running = true; cab.classList.add('on');
+    hint.style.display = 'none';
+    power.textContent = 'Restart';
+    setStatus('Running. Press Enter on the title screen. Click the screen for the keyboard.');
+    power.disabled = false;
+    power.blur(); glass.focus({ preventScroll: true });
+    watchTitle();
+  } catch (e) {
+    console.error(e);
+    setStatus(e && e.load ? e.message : fromWasmFail(e)); power.disabled = false;
+  }
+}
+
+// the status line only waits for the first video frame; it does not read what the screen shows
+function watchTitle() {
+  const t = setInterval(() => {
+    const c = document.querySelector('#screen_container canvas');
+    if (!c || c.width !== 320 || c.style.display === 'none') { setStatus('Starting the virtual PC...'); return; }
+    clearInterval(t); setStatus('Running. Enter starts the game, M shows the map.');
+  }, 400);
+}
+
+power.addEventListener('click', () => {
+  if (running) {                                 // Restart: reset the virtual PC in place (reload only as a fallback)
+    try { for (const b of [...held]) b.dispatchEvent(new Event('pointercancel')); emu.restart(); glass.focus({ preventScroll: true }); setStatus('Restarted. Press Enter on the title screen.'); }
+    catch (e) { location.reload(); }
+    return;
+  }
+  boot();
+});
+</script>
+</body>
+</html>

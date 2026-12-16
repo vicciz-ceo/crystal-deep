@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Build the playable web page: tools/web [-o DIR]
+
+Builds the game image (tools/build image --game) in a temporary folder, then writes ONE file,
+build/web/index.html: web/index.html with the program embedded as <script type="application/json"
+id="program"> (image size, fill byte, and the parts in listing order with id, name, address, size and
+the text of src/<ID>.hex). The page assembles the floppy from that; this tool checks, in Python, that
+the same assembly gives exactly the bytes tools/build made, and fails if not. It also checks that the
+part sizes listed in web/index.html (data-part / data-size) match the build listing. The page loads
+v86 0.4.0 from cdn.jsdelivr.net at run time; no emulator files are copied. A stale build/web/v86/
+folder or build/web/game.img is deleted.
+Serve the result with:  python3 -m http.server -d build/web 8000
+"""
+import argparse, json, os, re, shutil, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = 0x7C00
+PLACEHOLDER = "<!--PROGRAM-->"
+
+
+def assemble(prog):
+    disk = bytearray(1474560)
+    disk[:prog["image_size"]] = bytes([prog["fill"]]) * prog["image_size"]
+    for p in prog["parts"]:
+        b = bytes(int(x, 16) for x in p["hex"].split())
+        if len(b) != p["size"]:
+            sys.exit("%s: hex has %d bytes, listing says %d" % (p["id"], len(b), p["size"]))
+        disk[p["address"] - BASE:p["address"] - BASE + len(b)] = b
+    return bytes(disk)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-o", "--out", default=os.path.join(ROOT, "build", "web"), help="output directory (default build/web)")
+    a = ap.parse_args()
+    out = a.out
+    os.makedirs(out, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        img = os.path.join(tmp, "game.img")
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build"), "image", "-o", img, "--game"],
+                           capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("tools/build failed:\n" + r.stdout + r.stderr)
+        built = open(img, "rb").read()
+    parts = []
+    for m in re.finditer(r"^\s+0x([0-9A-F]+)-0x([0-9A-F]+)\s+(\d+) bytes\s+(\S+)\s+(\S+)\s+<-", r.stdout, re.M):
+        lo, hi, size, pid, name = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3)), m.group(4), m.group(5)
+        if hi - lo + 1 != size:
+            sys.exit("listing line for %s is inconsistent" % pid)
+        text = open(os.path.join(ROOT, "src", pid + ".hex"), encoding="utf-8").read()
+        parts.append({"id": pid, "name": name, "address": lo, "size": size, "hex": text})
+    m = re.search(r"image .*?: (\d+) bytes, filled with ([0-9A-Fa-f]{2})", r.stdout)
+    if not m:
+        sys.exit("cannot read the image size and fill byte from the build output:\n" + r.stdout)
+    prog = {"image_size": int(m.group(1)), "fill": int(m.group(2), 16), "parts": parts}
+    if prog["image_size"] != 18432 or prog["fill"] != 204:
+        sys.exit("unexpected image size or fill byte: %r" % ({k: prog[k] for k in ("image_size", "fill")},))
+    ids = {p["id"]: p["size"] for p in parts}
+    if len(ids) != len(parts):
+        sys.exit("duplicate part ids in the listing")
+    disk = assemble(prog)
+    if disk[:prog["image_size"]] != built or any(disk[prog["image_size"]:]):
+        sys.exit("the page's assembly of the embedded program differs from the image tools/build made")
+    print("assembly check: %d bytes, identical to tools/build's image" % len(built))
+
+    html = open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
+    page = {m.group(1): int(m.group(2)) for m in re.finditer(r'data-part="(\w+)" data-size="(\d+)"', html)}
+    if page != ids:
+        sys.exit("part sizes in web/index.html do not match the build listing:\n page: %s\n build: %s" % (page, ids))
+    m = re.search(r"([\d,]+) bytes in (\d+) parts", html)
+    if not m or int(m.group(1).replace(",", "")) != sum(ids.values()) or int(m.group(2)) != len(ids):
+        sys.exit("the total in web/index.html does not match: %d bytes in %d parts" % (sum(ids.values()), len(ids)))
+    if html.count(PLACEHOLDER) != 1:
+        sys.exit("web/index.html must contain %s exactly once" % PLACEHOLDER)
+    blob = json.dumps(prog, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    tag = '<script type="application/json" id="program">' + blob + "</script>"
+    html = html.replace(PLACEHOLDER, tag)
+    with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+    shutil.rmtree(os.path.join(out, "v86"), ignore_errors=True)
+    g = os.path.join(out, "game.img")
+    if os.path.exists(g):
+        os.remove(g)
+    for f in sorted(os.walk(out)):
+        for n in sorted(f[2]):
+            p = os.path.join(f[0], n)
+            print("%9d  %s" % (os.path.getsize(p), os.path.relpath(p, out)))
+    print("game: %d bytes in %d parts; written to %s" % (sum(ids.values()), len(ids), out))
+
+
+main()
