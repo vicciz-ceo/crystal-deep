@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bare-metal boot test</title>
+<meta name="claude:search" content="A test page that boots a 512-byte boot sector, written by hand as bare hexadecimal bytes, on a PC emulator running inside the page. Press Power on to start the virtual PC and watch it switch to VGA graphics and draw a colourful pattern with a message. The whole sector is shown in hex below the screen. Also known as a boot sector demo or a bare-metal x86 test.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#12161f;--ink:#ecebe6;--dim:#9aa3b2;--case:#cfc8b8;--case2:#aaa392;--acc:#e8462a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:960px;margin:0 auto;padding:28px 16px 56px}
+h1{font:400 52px/1.05 VT323,monospace;margin:0 0 8px}
+h2{font:400 34px/1.05 VT323,monospace;margin:40px 0 8px}
+p{margin:0 0 18px;max-width:68ch;color:var(--dim)}
+.monitor{background:var(--case);border-radius:18px;padding:20px 20px 14px;box-shadow:inset 0 -6px 0 var(--case2)}
+.glass{background:#000;border-radius:10px;aspect-ratio:4/3;overflow:hidden;position:relative}
+#screen_container{position:absolute;inset:0;display:grid;place-items:center}
+#screen_container canvas{width:100%;height:100%;image-rendering:pixelated}
+#screen_container>div{white-space:pre;font:14px/14px "IBM Plex Mono",monospace;color:#d8d8d8}
+#hint{position:absolute;inset:0;display:grid;place-items:center;font:400 30px VT323,monospace;color:#7d8798}
+.bar{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
+button{font:600 16px "IBM Plex Sans",sans-serif;background:var(--acc);color:#fff;border:0;border-radius:999px;padding:12px 24px;min-height:44px;cursor:pointer}
+button:focus-visible{outline:3px solid #12161f;outline-offset:2px}
+button:disabled{opacity:.55;cursor:default}
+#status{color:#3b362c;font-weight:600}
+.facts{display:flex;flex-wrap:wrap;gap:12px 40px;margin:26px 0 0}
+.facts div{font:400 40px/1 VT323,monospace}
+.facts span{display:block;font:13px/1.4 "IBM Plex Sans",sans-serif;color:var(--dim);margin-top:4px}
+pre{overflow-x:auto;background:#0b0e14;border-radius:10px;padding:16px;font:13px/1.65 "IBM Plex Mono",monospace;color:#5f6878;margin:0}
+pre b{color:var(--ink);font-weight:400}
+pre i{color:var(--dim);font-style:normal}
+</style>
+</head>
+<body>
+<main>
+<h1>Bare-metal boot test</h1>
+<p>A 512-byte boot sector, written by hand as bare hex bytes with no assembler, running on a PC emulator inside this page. No operating system: the virtual PC's BIOS loads our sector and hands it the CPU.</p>
+
+<div class="monitor">
+  <div class="glass">
+    <div id="screen_container"><div></div><canvas style="display:none"></canvas></div>
+    <div id="hint">Press Power on</div>
+  </div>
+  <div class="bar">
+    <button id="power" type="button">Power on</button>
+    <span id="status">Off</span>
+  </div>
+</div>
+
+<div class="facts">
+  <div>79 bytes<span>of program: code plus the message</span></div>
+  <div>320×200<span>VGA graphics, 256 colours</span></div>
+  <div>0<span>lines of code in any language</span></div>
+</div>
+
+<h2>The whole program</h2>
+<p>Every byte of the sector, as loaded at address 7C00. Bright: the program and the 55 AA boot signature the BIOS looks for. Dim: empty space.</p>
+<pre id="hex">Loading…</pre>
+</main>
+
+<script type="text/plain" id="program">
+B8 13 00 CD 10 68 00 A0 07 FC 31 FF 31 D2 31 C9
+89 C8 31 D0 AA 41 81 F9 40 01 75 F4 42 81 FA C8
+00 75 EB 31 C0 8E D8 BE 3A 7C BB 0F 00 AC 84 C0
+74 06 B4 0E CD 10 EB F5 EB FE 48 45 4C 4C 4F 20
+46 52 4F 4D 20 52 41 57 20 42 59 54 45 53 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 55 AA
+</script>
+<script type="module">
+{
+  const CDN = 'https://cdn.jsdelivr.net/npm/v86@0.4.0/build/';
+  const btn = document.getElementById('power');
+  const st = document.getElementById('status');
+  const show = m => { st.textContent = m; };
+  window.addEventListener('error', e => show('Error: ' + e.message));
+  window.addEventListener('unhandledrejection', e => show('Error: ' + ((e.reason && e.reason.message) || e.reason)));
+
+  const hex = document.getElementById('program').textContent.replace(/\s+/g, '');
+  const prog = new Uint8Array(hex.length / 2).map((_, i) => parseInt(hex.substr(i * 2, 2), 16));
+  const imgP = Promise.resolve(prog.buffer);
+
+  imgP.then(buf => {
+    const b = [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0').toUpperCase());
+    let out = '';
+    for (let i = 0; i < b.length; i += 16) {
+      const row = b.slice(i, i + 16).map((x, j) => (i + j < 79 || i + j >= 510) ? '<b>' + x + '</b>' : x).join(' ');
+      out += '<i>' + (0x7C00 + i).toString(16).toUpperCase() + '</i>  ' + row + '\n';
+    }
+    document.getElementById('hex').innerHTML = out;
+  });
+
+  const fromB64 = s => { const t = atob(s), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return a; };
+
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    show('Loading the virtual PC, about 3 MB…');
+    try {
+      if (typeof WebAssembly !== 'object') throw new Error('WebAssembly is not available in this frame');
+      // The emulator package unpacks its built-in files with fetch('data:…'); unpack them here instead.
+      const netFetch = window.fetch.bind(window);
+      window.fetch = (u, o) => typeof u === 'string' && u.startsWith('data:')
+        ? Promise.resolve(new Response(fromB64(u.slice(u.indexOf(',') + 1))))
+        : netFetch(u, o);
+      const bins = await import(CDN + 'binaries.js');
+      const { V86Starter } = await import(CDN + 'index.js');
+      const [wasm, bios, vga] = await Promise.all([bins.v86WASM, bins.seabios, bins.vgabios]);
+      show('Starting the virtual PC…');
+      const disk = new Uint8Array(1474560);
+      disk.set(new Uint8Array(await imgP));
+      const emu = new V86Starter({
+        wasm_fn: async env => (await WebAssembly.instantiate(wasm, env)).instance.exports,
+        memory_size: 32 * 1024 * 1024,
+        vga_memory_size: 2 * 1024 * 1024,
+        screen_container: document.getElementById('screen_container'),
+        bios: { buffer: bios },
+        vga_bios: { buffer: vga },
+        fda: { buffer: disk.buffer },
+        autostart: true,
+        disable_speaker: true,
+      });
+      emu.add_listener('emulator-ready', () => show('Running'));
+      document.getElementById('hint').remove();
+    } catch (e) {
+      show('Could not start: ' + e.message);
+      btn.disabled = false;
+    }
+  });
+}
+</script>
+</body>
+</html>

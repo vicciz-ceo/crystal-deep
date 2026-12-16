@@ -1,0 +1,42 @@
+# hello.hex: a complete Linux x86-64 program, written byte by byte. No compiler, assembler or linker.
+# Format:  offset: bytes   ; human note
+# The build strips every note and offset and turns the hex digits into raw bytes. (Each hex digit is exactly 4 bits.)
+
+# ---- ELF header (64 bytes): "this is a 64-bit Linux program; start running at address 0x400078"
+0000: 7f 45 4c 46             ; magic number: 0x7F 'E' 'L' 'F'
+0004: 02 01 01 00             ; 64-bit, little-endian, ELF version 1, System V ABI
+0008: 00 00 00 00 00 00 00 00 ; padding
+0010: 02 00                   ; file type: executable
+0012: 3e 00                   ; CPU: x86-64
+0014: 01 00 00 00             ; version 1
+0018: 78 00 40 00 00 00 00 00 ; entry point: 0x400078
+0020: 40 00 00 00 00 00 00 00 ; program header starts at file offset 64
+0028: 00 00 00 00 00 00 00 00 ; no section headers
+0030: 00 00 00 00             ; flags: none
+0034: 40 00 38 00 01 00       ; header size 64, program-header size 56, 1 program header
+003a: 00 00 00 00 00 00       ; no sections
+
+# ---- Program header (56 bytes): "load the whole file at address 0x400000; readable and executable"
+0040: 01 00 00 00             ; segment type: load
+0044: 05 00 00 00             ; permissions: read + execute
+0048: 00 00 00 00 00 00 00 00 ; from file offset 0
+0050: 00 00 40 00 00 00 00 00 ; to virtual address 0x400000
+0058: 00 00 40 00 00 00 00 00 ; physical address (ignored)
+0060: ad 00 00 00 00 00 00 00 ; bytes in the file: 173
+0068: ad 00 00 00 00 00 00 00 ; bytes in memory: 173
+0070: 00 10 00 00 00 00 00 00 ; alignment: 4096
+
+# ---- Code (31 bytes): two requests to the Linux kernel
+0078: b8 01 00 00 00          ; eax = 1         kernel call #1 is "write"
+007d: bf 01 00 00 00          ; edi = 1         write to stdout (the screen)
+0082: be 97 00 40 00          ; esi = 0x400097  where the message is
+0087: ba 16 00 00 00          ; edx = 22        how many bytes to write
+008c: 0f 05                   ; syscall         the kernel prints it
+008e: b8 3c 00 00 00          ; eax = 60        kernel call #60 is "exit"
+0093: 31 ff                   ; edi = 0         exit code 0 (success)
+0095: 0f 05                   ; syscall         the program ends
+
+# ---- Data (22 bytes): the message itself, one byte per character
+0097: 48 65 6c 6c 6f 20 66 72 6f 6d 20 ; "Hello from "
+00a2: 72 61 77 20 62 79 74 65 73 21 0a ; "raw bytes!" plus a newline
+# end of file at offset 0xad = 173 bytes

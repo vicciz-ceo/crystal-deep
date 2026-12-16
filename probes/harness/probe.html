@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<div id="screen_container"><div style="white-space:pre;font:14px monospace;line-height:14px;color:#fff"></div><canvas style="display:none"></canvas></div>
+<script type="module">
+globalThis.DEBUG = false; // v86 0.4.0 reads a global DEBUG flag after every serial byte
+const fromB64 = s => { const t = atob(s), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return a; };
+const netFetch = window.fetch.bind(window);
+window.fetch = (u, o) => typeof u === 'string' && u.startsWith('data:') ? Promise.resolve(new Response(fromB64(u.slice(u.indexOf(',') + 1)))) : netFetch(u, o);
+const bins = await import('./npm/v86@0.4.0/build/binaries.js');
+const { V86Starter } = await import('./npm/v86@0.4.0/build/index.js');
+const [wasm, bios, vga] = await Promise.all([bins.v86WASM, bins.seabios, bins.vgabios]);
+const img = new Uint8Array(await (await fetch(new URLSearchParams(location.search).get('img'))).arrayBuffer());
+const disk = new Uint8Array(1474560); disk.set(img);
+window.serial = ""; window.stamps = [];
+const emu = new V86Starter({ wasm_fn: async env => (await WebAssembly.instantiate(wasm, env)).instance.exports,
+  memory_size: 32 << 20, vga_memory_size: 2 << 20, screen_container: document.getElementById('screen_container'),
+  bios: { buffer: bios }, vga_bios: { buffer: vga }, fda: { buffer: disk.buffer }, autostart: true, disable_speaker: true });
+emu.add_listener('serial0-output-char', c => { window.serial += c; window.stamps.push(performance.now()); });
+window.emu = emu;
+</script>
