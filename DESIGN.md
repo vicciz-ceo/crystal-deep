@@ -1,6 +1,6 @@
 # Crystal Deep: a 3D maze written in bare machine-code bytes
 
-Design document, draft v0.3 (after two reviews and a verification). "Crystal Deep" is a working title. Section 14 lists what changed in each draft.
+Design document, draft v0.4 (after two reviews, a verification and the workshop). "Crystal Deep" is a working title. Section 14 lists what changed in each draft.
 
 ## 1. The project
 
@@ -62,6 +62,9 @@ Later ideas: a random maze on every boot, textured floor and ceiling, sprites, a
 | The SYNC handshake works (the runner answers `S n` with `G` after its steps); screenshots of a programmed DAC match the 6-to-8-bit rule for every pixel; the screen canvas is 300×150 and hidden in text mode, 320×200 and shown in mode 13h | `sync` |
 | Speaker events reach the runner even with `disable_speaker: true` (no AudioContext needed). `pcspeaker-update` carries [PIT mode, reload] and fires on every write to port 0x43 or 0x42, so BEEP's three writes give three updates and only the last holds the full divisor (mode 3, reload 1356); every write to port 0x61 fires `pcspeaker-enable` or `-disable`, even when the bits do not change. The BIOS beeps at every boot (enable, updates, disable about 65 ms in), so sound tests ignore events before the program's `P` | `spk` |
 | The program's first serial byte arrives about 0.4–0.6 s after the emulator starts | all |
+| SeaBIOS int 13h refuses a read that crosses a 64 KB boundary. BOOT's two reads end at 0xA000 and 0xC400, inside the first 64 KB, so they are safe; any later change to the reads must keep it so | card checker (`tests/refcard`) |
+| v86 uses only 24 bits of the base of a 16-bit `lgdt`; v86 ignores the real-mode IDTR base for `int`; reading port 0x61 never returns bits 0 and 1 (read-modify-write still works: never test those bits); the PIC master mask after boot is 0xB8; with IF = 1 a pending IRQ is delivered at once, so interrupts stay off after BOOT and no module uses `sti` | card checker |
+| Every byte sequence on the reference card does what the card says on the emulated CPU: 1,311 hand-typed snippets and 34 formula checks cover 464 of its 466 ids (the other two are a file rule and a method); deliberate errors put into the card were all caught | `tools/refcheck` |
 
 ### Web page (phase 8)
 
@@ -105,6 +108,7 @@ Everything after BOOT runs in flat 32-bit protected mode with interrupts off. Th
 - **Short jumps**: `EB rel8`, and the conditional forms `7x rel8`. rel8 = target address − address of the next instruction, as one byte (backward: 256 − distance). The ruler gives the address of every line. Place helpers and loop heads before the code that uses them, so most distances are backward and known when written.
 - **Entry points**: a module with one entry starts its code at the first byte of its slot. In a module with several entries, every entry, including +0, is an 8-byte stub at slot+0, +8, +16, …: `BD <body address> FF E5 CC` (jump to the body through EBP). The bodies start right after the stub table.
 - **Registers**: any call may change EAX, EBX, ECX, EDX, ESI, EDI, EBP and the flags. ESP must come back unchanged. EBP belongs to the call and jump sequences: never keep a value in it. Keep anything that must survive a call either in the module's own scratch block (64 bytes at 0x5000 + 0x40 × nn for module Mnn, section 7) or on the stack (`push` before the call, `pop` after it; every push is popped before `ret`). SYS functions preserve every register except EBP.
+- **ESP and EBP**: only BOOT sets ESP (`BC`, mov esp, imm32). Any module may read it with `8B F4` (mov esi, esp) and nothing else. TESTRUN alone writes it again: after a CALL that broke it, it restores its saved ESP with `8B 25 <addr32>` (mov esp, [addr32]). EBP is used only in the call and jump sequences, which include the call through an address stored in memory, `8B 2D <addr32> FF D5` (mov ebp, [addr32]; call ebp), for TESTRUN's CALL op.
 - Direction flag clear and x87 register stack empty on entry and exit.
 - Parameters and results pass through fixed global variables (section 8), or the registers named in the module table. A module never depends on another module's internal layout.
 - **Arithmetic**: products that can exceed 31 bits use one-operand `imul r/m32` (signed) or `mul r/m32` (unsigned) into EDX:EAX, then `shrd eax, edx, 16` to take (EDX:EAX) >> 16. Each module card says which values are signed and which are unsigned, and so which jump conditions apply (JL/JG for signed, JB/JA for unsigned).
@@ -280,7 +284,7 @@ All drawing goes to BACKBUF, never straight to the screen; only PRESENT.COPY and
 - 9 IDPAL: program the 256 DAC entries so that every palette index shows as a different colour: port 0x3C8 = 0, then for i = 0–255: i & 63, i >> 6 and 0 to port 0x3C9. A screenshot then gives the exact palette index of every pixel: index = (R >> 2) + 64 × (G >> 2).
 - any other op: send `OP? `, HEX32(op) and a newline, then SYS.HALT.
 
-TESTRUN keeps its own state (the command pointer, the saved ESP) in its scratch block at 0x5800, since a called module may change every register.
+TESTRUN keeps its own state (the command pointer, the saved ESP) in its scratch block at 0x5800, since a called module may change every register. Its stack depth is the same at every CALL, so every `C!` line of a run shows the same saved ESP plus the fault (the test checks this). COPY and FILL are only used with a count of 1 or more. Its `T` follows BOOT's `P` on the same line (`BDFVPT`).
 
 **PRESENT**:
 - COPY: copy 16,000 dwords from 0x20000 to 0xA0000.
@@ -289,7 +293,7 @@ TESTRUN keeps its own state (the command pointer, the saved ESP) in its scratch 
 - Reading the count: port 0x43 = 0x00 (latch channel 0), then read port 0x40 twice: low byte, then high byte.
 - Never read port 0x3DA to wait for vertical retrace: in v86 0.4.0's graphics modes bit 3 is never set.
 
-**INPUT**: repeat at most 64 times: read port 0x64; if bit 0 is clear, stop. Read port 0x60. If the status had bit 5 set (a mouse byte), ignore the byte. Ignore 0xE0. If bit 7 is set: KEYS[code & 0x7F] = 0. Otherwise: if KEYS[code] = 0, KEYS_HIT[code] = 1; then KEYS[code] = 1. (Auto-repeat sends repeated make codes; they must not set KEYS_HIT again.)
+**INPUT**: repeat at most 64 times: read port 0x64; if bit 0 is clear, stop. Read port 0x60 (every byte read uses one of the 64 turns, 0xE0 included). If the status had bit 5 set (a mouse byte), ignore the byte. Ignore 0xE0. If bit 7 is set: KEYS[code & 0x7F] = 0. Otherwise: if KEYS[code] = 0, KEYS_HIT[code] = 1; then KEYS[code] = 1. (Auto-repeat sends repeated make codes; they must not set KEYS_HIT again.)
 
 **PALETTE**: program all 256 DAC entries: port 0x3C8 = 0, then R, G, B for colours 0–255 in order to port 0x3C9. Colour c = hue × 32 + shade, hue = c >> 5, shade = c & 31. Each channel = floor(base × shade / 31). Base colours (R, G, B, each 0–63):
 
@@ -319,7 +323,7 @@ TESTRUN keeps its own state (the command pointer, the saved ESP) in its scratch 
 
 **BACKGROUND**: for y = 0–99, every pixel of row y = 196 + ((99 − y) >> 3) (ceiling, hue 6, darker towards the horizon); for y = 100–199, = 3 + ((y − 100) >> 3) (floor, hue 0, lighter towards the bottom).
 
-**LEVEL** (data at 0xA300): dword START_X (FX), dword START_Y (FX), dword START_ANGLE, dword CRYSTALS_TOTAL (7), then 576 map bytes, row by row. Cell values: 0 empty, 1 stone, 2 brick, 3 wood, 4 moss, 5 crystal, 6 gate. The module card gives the maze as 24 rows of 24 digits; the agent only transcribes it. Rules, checked by `tools/model`: every map byte is 0–6; the outer ring (rows 0 and 23, columns 0 and 23) holds only 1–4 or the gate; exactly 7 cells hold 5 and exactly one holds 6; the start is the centre of an empty cell (x.5, y.5); every crystal is reachable (counting mined crystals as opened) and the gate is reachable once all are mined.
+**LEVEL** (data at 0xA300): dword START_X (FX), dword START_Y (FX), dword START_ANGLE, dword CRYSTALS_TOTAL (7), then 576 map bytes, row by row. Cell values: 0 empty, 1 stone, 2 brick, 3 wood, 4 moss, 5 crystal, 6 gate. The maze is `tests/level/game.txt` (the four header values, then 24 rows of 24 digits), and the module card points there; the agent only transcribes it. Rules, checked by `tools/model`: every map byte is 0–6; the outer ring (rows 0 and 23, columns 0 and 23) holds only 1–4 or the gate; exactly 7 cells hold 5 and exactly one holds 6; the start is the centre of an empty cell (x.5, y.5); every crystal is reachable (counting mined crystals as opened) and the gate is reachable once all are mined.
 
 **LEVEL_INIT**: copy the 576 map bytes from LEVEL+16 to MAP; POS_X, POS_Y, ANGLE, CRYSTALS_TOTAL from the LEVEL header; CRYSTALS = 0, GATE_OPEN = 0, SHOW_MAP = 1.
 
@@ -371,7 +375,7 @@ TOUCH is called once for every test that finds a non-zero cell, so one frame can
 
 **RECT**: FILL_RECT fills RECT_W × RECT_H pixels with top-left (DRAW_X, DRAW_Y) with DRAW_COLOR, clipped to the screen. It leaves DRAW_X, DRAW_Y, DRAW_COLOR, RECT_W and RECT_H unchanged.
 
-**TEXT**: DRAW_STR calls DRAW_CHAR for each byte at TXT_PTR up to the 0 byte. DRAW_NUM draws EAX (unsigned) in decimal with no leading zeros ("0" for zero). Both leave DRAW_X just after the last character, so calls chain.
+**TEXT**: DRAW_STR calls DRAW_CHAR for each byte at TXT_PTR up to the 0 byte. DRAW_NUM draws EAX (unsigned) in decimal with no leading zeros ("0" for zero). Both leave DRAW_X just after the last character, so calls chain. TXT_PTR afterwards is not specified.
 
 **HUD_PLAY**: scale 1, colour 255, at (4, 190): `CRYSTALS `, then the number CRYSTALS, `/`, the number CRYSTALS_TOTAL. If GATE_OPEN = 1: colour 191 at (4, 180): `THE GATE IS OPEN`.
 
@@ -379,9 +383,11 @@ TOUCH is called once for every test that finds a non-zero cell, so one frame can
 
 **HUD_ESCAPED**: scale 2, colour 191, at (64, 60): `YOU ESCAPED!`. Scale 1, colour 255, at (116, 120): `PRESS ENTER`.
 
+After HUD_PLAY, HUD_TITLE and HUD_ESCAPED, DRAW_X, DRAW_Y, DRAW_COLOR, DRAW_SCALE and TXT_PTR are not specified (their tests compare the pixels); RECT_W and RECT_H are left unchanged.
+
 The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 
-**SOUND**: BEEP(EAX = divisor, EBX = frames): port 0x43 = 0xB6; divisor low byte, then high byte, to port 0x42; port 0x61 = (port 0x61) | 3; SOUND_LEFT = EBX. TICK: if SOUND_LEFT > 0: SOUND_LEFT −= 1, and if it is now 0: port 0x61 = (port 0x61) & 0xFC.
+**SOUND**: BEEP(EAX = divisor, EBX = frames): port 0x43 = 0xB6; divisor low byte, then high byte, to port 0x42; port 0x61 = (port 0x61) | 3; SOUND_LEFT = EBX. TICK: if SOUND_LEFT > 0: SOUND_LEFT −= 1, and if it is now 0: port 0x61 = (port 0x61) & 0xFC. SOUND_LEFT is a small count (0–255); larger values never occur.
 
 **MAIN**: first set 0x1004–0x109B and 0x1100–0x11FF to zero (all globals except FONT_PTR and BOOT_DRIVE; memory is not guaranteed to be zero after a reboot) and switch the speaker off (port 0x61 = (port 0x61) & 0xFC). Then PALETTE, MATH, SHADE, the seven texture modules, PRESENT.PACE_INIT, LEVEL_INIT, CAMERA; STATE = 0. Then loop forever:
 - remember STATE; INPUT
@@ -397,10 +403,10 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 - **Run** (`tools/run`): boots an image in v86 0.4.0 inside headless Chromium (the npm package in `vendor/v86@0.4.0`, fetched by `tools/fetch-v86` and SHA-256 checked before every run; image padded to 1,474,560 bytes; `globalThis.DEBUG = false`). A JSON plan says what to do: `syncs` (steps for each SYNC number: screenshot, keys, wait), `on_text` (steps when a text has arrived), `stop` (default: `HALT` and a newline) and `expect_crash`. It records serial output with timestamps; answers each TESTRUN `S n` line by doing the steps for n, then sending `G`; sends keys with `keyboard_send_scancodes` (exact make and break codes); records the speaker events (`pcspeaker-update`, `-enable`, `-disable`); and takes screenshots from the emulator's 320×200 canvas, at least 100 ms after the `S` line so the canvas has been redrawn, saved as PNG and as raw RGB. It reports a CRASH on an `X` line from BOOT's handler (anywhere in a line), or when the emulator stops with an error, and a HANG when the stop text does not arrive in time. Results go to a folder: `result.json`, `serial.bin` and the screenshots.
 - **Screens**: a test that checks pixels draws into BACKBUF, runs IDPAL and BLIT, then SYNC with a screenshot, so it compares exact palette indices (section 9, TESTRUN). Only PALETTE's own test, and integration, compare real colours.
 - **Model** (`tools/model`, Python): computes every expected value from this document: SIN, CAMX, SHADE, textures, palette (as RGB on the canvas: 8-bit = (v << 2) | (v & 1) × 3), background, rays and wall columns, camera, collision, minimap, text and HUD pixels (from the VGA BIOS font in the same npm package), sound events. It also writes the test descriptors and fixture data, and checks the level rules.
-- **Module tests**: a test image = BOOT + TESTRUN + SYS + the module under test + the modules it calls + fixture data + a test descriptor. Modules a test depends on must have passed their own exhaustive tests (full tables compared exactly), so a failure points at the module under test. Before relying on a dependency's output, a test DUMPs it and compares it with the model ("preflight"); a mismatch is reported against the dependency, not the module under test. Failures are reported by name, e.g. `SIDE_Y expected 00018000 got 00000000; DELTA_X ok`, or as the screen region that differs, with expected and actual palette colours.
+- **Module tests**: a test image = BOOT + TESTRUN + SYS + the module under test + the modules it calls + fixture data + a test descriptor. Modules a test depends on must have passed their own exhaustive tests (full tables compared exactly), so a failure points at the module under test. Before relying on a dependency's output, a test DUMPs it and compares it with the model ("preflight"); a mismatch is reported against the dependency, not the module under test, and deletes the dependency's pass record, so it must pass again. Failures are reported by name, e.g. `SIDE_Y expected 00018000 got 00000000; DELTA_X ok`, or as the screen region that differs, with expected and actual palette colours.
 - **Bootstrap order**: BOOT is checked with a fixture in MAIN's slot (hand-typed hex, written in the workshop, with its own serial output code) that sends `M`, then FONT_PTR, BOOT_DRIVE and ESP in hex, then the 4 bytes at each of three markers the test places at the end of the first disk read (0x9FFC) and at both ends of the second (0xA000, 0xC3FC); fills the screen with colour 4; sends `S 00000001` and waits for `G` (the runner takes a screenshot); then runs a `CC` byte. The test expects `BDFVPM`, the font address 000C8280, drive 00, ESP 0009F000, the markers, the filled screen, a well-formed `X` line with the address just after the `CC`, and a reboot (`B` again). SYS is checked with a fixture in MAIN's slot that calls each SYS function with known values in all registers and checks that they survive. TESTRUN is checked with two descriptors that together use every op (one ends with END, one with an unknown op), with small fixture routines in the fixture area: one records the registers it was called with, one breaks the ESP, direction-flag and x87 rules so that the `C!` line and the recovery are checked. After that, every module is tested through TESTRUN.
 - **Required test cases** (besides each module's full formula coverage): TEX_X across a flat wall, for all four faces, compared exactly with the model (which shows it rising); CAMERA with ANGLE = −8, 1024 and 1031 gives the DIR of 1016, 0 and 7; axis-parallel rays (angles 0, 256, 512, 768 at COL 160), and rays at COL 0 and 319, with POS fractions 0x0000 and 0xFFFF (the 0x7FFFFFFF sentinel and the unsigned compares); INPUT with make, make, break of one key sets KEYS_HIT only after the first make, and the E0 prefix is ignored; a sealed-gate wall at distance is still visible in a screenshot. (The mouse-byte case cannot be produced by the runner with the mouse disabled; it stays untested in v1.)
-- **Limits**: a test image's run stops as a HANG after 30 s in all, or after 5 s without serial output; WAIT_TICK's timing is measured from the serial timestamps of SYNC lines around 60 calls (expected 1,000 ms ± 50 ms).
+- **Limits**: a test image's run stops as a HANG after 30 s plus the sum of its SYNC pauses (and 150 ms per screenshot), or after 5 s without serial output (that clock stops while the runner does a SYNC's steps). WAIT_TICK's timing is measured from the serial timestamps of SYNC lines without steps around 60 calls (expected 1,000 ms ± 50 ms).
 - **Reference card**: the instruction forms we use, with exact bytes, each verified by running a snippet and checking its result over COM1:
   - an allowed list of forms: absolute-address loads and stores (`A1`/`A3` for EAX; `8B`/`89` with ModR/M 05 + 8×reg for the others), register-to-register forms (one direction convention: the reg field is the destination) with a full table of ModR/M bytes for mod = 11, `[reg + disp32]` and `[reg]`, the SIB forms for table lookups (`[index×4 + table]`), immediates, the ALU forms (`add`, `sub`, `cmp`, `and`, `or`, `xor`, `adc`, `sbb`, `test`), `inc`/`dec`, `lea`, shifts, `imul`/`mul`/`div`/`idiv`/`neg`/`not`, `shrd`/`shld`, `cdq`, `movzx`/`movsx`, `push`/`pop`/`pushad`/`popad`/`pushfd`/`popfd`, `lodsb`/`stosb`/`stosd`/`movsb`/`movsd` and their `rep` forms, `loop`, `in`/`out`, the x87 forms MATH and TESTRUN need (including `fninit` and `fnstenv`), and the 16-bit forms BOOT needs. Each entry has a stable id, so the snippet checks (`tools/refcheck`) can report coverage by id
   - the call, long-jump and stub patterns (section 6), and every module entry and global address as ready-made little-endian bytes
@@ -410,7 +416,7 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 
 ## 11. How the agents work
 
-- Each module gets one agent, Haiku first, with: this document, its module card, the reference card and the test command. Module cards use instruction names in words; program files stay hex only.
+- Each module gets one agent, Haiku first, with: this document, its module card, the reference card, the working guide (`cards/HOW-TO-WORK.md`) and the test command. Module cards use instruction names in words; program files stay hex only. Each agent keeps a coding sheet (`sheets/<ID>.md`: every hex line with its instruction in words and the card id); no program reads it.
 - **Module card template** (`cards/<ID>-<NAME>.md`): slot, size limit, entries (and for multi-entry modules the exact stub bytes and body addresses); inputs and outputs by name, with their addresses as ready-made bytes; which values are signed and which unsigned, and so which jump conditions apply to each compare; the calls it makes, as ready-made byte sequences; the exact behaviour, as numbered steps in words with the expected globals after each step; a suggested register and memory plan (its scratch block, what lives in which register, which loop idioms to use: a counted loop with `dec` and `jnz`, skip-if, a switch on a global); the test, case by case, and how failures are reported; known pitfalls. The card never gives the module's own bytes.
 - A round = write or change the module, then run its test (several runs are fine if each tests a new idea). Before the first test the agent desk-checks: it re-reads its hex line by line, names each instruction from the card, and checks every jump against the ruler.
 - After a failed round the agent stops and reports to the orchestrator: what it observed (serial lines, crash report, globals that differ, screen differences), its hypothesis and a question. It waits for instructions.
@@ -436,8 +442,21 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 - v86 0.4.0 is a 2023 repackage with quirks: the `DEBUG` global, serial output dropping 0xFF, no reboot on a triple fault, no retrace bit in graphics modes, PIT reload 0 = 65,535. All were found by probes and are designed around.
 - Speed on slow devices: frame time is measured in integration; elapsed-time pacing degrades smoothly (for example 50 fps instead of 30). The free-running PIT counter wraps every 54.9 ms, so a frame longer than that is measured modulo 54.9 ms and can be padded by up to one extra 1/60 s (a 60 ms frame becomes 71.6 ms); below about 18 fps pacing is no longer smooth. (Mode 2 with reload 0xFFFF counts 65,535 ticks per wrap, not 65,536: one tick of error per wrap, harmless.)
 - Inside the claude.ai frame, keyboard focus and audio still need a check in the real page.
+- The sealed gate is dark at full fog: on one face, every column with (u & 7) ≥ 3 is black, and 57–70% of a distant gate wall's pixels are black (the rest dark purple). RENDER_FRAME's test checks that a distant gate wall as a whole stays visible against the background; the minimap always shows the gate. Accepted for v1.
+- WAIT_TICK is tested with pauses of up to 30 ms between ticks; pauses of 55 ms or more fall under the PIT wrap above.
+- The maze (`tests/level/game.txt`) is an 11 × 11 lattice on odd cells, so row 22 and column 22 are solid; the gate can be reached without mining (it stays sealed); the minimap shows every crystal from the start. Good enough for v1; a better maze is a later idea.
 
 ## 14. Change log
+
+### v0.4 (from the workshop: the reference card's checks, the model, the tests and their review)
+
+- Platform facts from the card checker: int 13h refuses reads that cross 64 KB (BOOT's reads do not); 24-bit `lgdt` base in 16-bit code; port 0x61 does not read back bits 0 and 1; a pending IRQ is delivered as soon as IF = 1, so interrupts stay off; the PIC master mask after boot is 0xB8.
+- ESP and EBP (section 6): only BOOT sets ESP; any module reads it with `8B F4`; TESTRUN alone restores it (`8B 25 <addr32>`) and calls through an address stored in memory (`8B 2D <addr32> FF D5`). Both forms are on the reference card and checked.
+- Unspecified results, which tests do not compare: TXT_PTR after TEXT; DRAW_X, DRAW_Y, DRAW_COLOR, DRAW_SCALE and TXT_PTR after the HUD modules; COL after RENDER_FRAME; DRAW_X, DRAW_Y, DRAW_COLOR, RECT_W and RECT_H after MINIMAP; PACE_LAST; the dword at 0x9F000 after BOOT.
+- Clarified: every byte INPUT reads uses one of its 64 turns, 0xE0 included; SOUND_LEFT is a small count (0–255); TESTRUN's stack depth is the same at every CALL; COPY and FILL are used only with a count of 1 or more; the maze lives in `tests/level/game.txt`.
+- Testing: the run limit is 30 s plus the SYNC pauses, and 5 s without output (paused during a SYNC's steps); a preflight failure deletes the dependency's pass record. TESTRUN's test calls four routines that each break exactly one rule, then one that breaks all three, twice.
+- The working guide `cards/HOW-TO-WORK.md` and the coding sheets (`sheets/<ID>.md`) are added to section 11.
+- Known risks: the sealed gate's darkness at full fog; the maze's limits.
 
 ### v0.3 (from a consistency check, a numeric model of every formula, and the first workshop tools)
 
