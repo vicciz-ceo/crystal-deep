@@ -59,6 +59,9 @@ Later ideas: a random maze on every boot, textured floor and ceiling, sprites, a
 | From the 0.4.0 source: port 0x3DA bit 3 is never set in graphics modes (never wait on it); a PIT reload of 0 is stored as 65,535; port 0x61 bit 0 switches the speaker (events `pcspeaker-enable/-disable`), channel 2 programming sends `pcspeaker-update`; window blur releases held keys; port 0x64 command 0xFE reboots | source |
 | From the reviewers' probes: int 13h works with interrupts off; int 10h AX=1130h BH=03h returns C000:8280 in 0.4.0 (C000:8440 in 0.5.494), so the font must be located at boot; serial input works (`serial0_send`, poll port 0x3FD bit 0, read port 0x3F8) | reviewers |
 | In a claude.ai-style frame: WebAssembly compiles, `blob:` workers run (v86's timer needs them), `blob:` audio worklets load, `data:` fetches are blocked, module imports from cdn.jsdelivr.net are allowed by the policy | frame check |
+| The SYNC handshake works (the runner answers `S n` with `G` after its steps); screenshots of a programmed DAC match the 6-to-8-bit rule for every pixel; the screen canvas is 300×150 and hidden in text mode, 320×200 and shown in mode 13h | `sync` |
+| Speaker events reach the runner even with `disable_speaker: true` (no AudioContext needed). `pcspeaker-update` carries [PIT mode, reload] and fires on every write to port 0x43 or 0x42, so BEEP's three writes give three updates and only the last holds the full divisor (mode 3, reload 1356); every write to port 0x61 fires `pcspeaker-enable` or `-disable`, even when the bits do not change. The BIOS beeps at every boot (enable, updates, disable about 65 ms in), so sound tests ignore events before the program's `P` | `spk` |
+| The program's first serial byte arrives about 0.4–0.6 s after the emulator starts | all |
 
 ### Web page (phase 8)
 
