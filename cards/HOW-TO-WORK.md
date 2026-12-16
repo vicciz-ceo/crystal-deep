@@ -20,14 +20,14 @@ tells you whether your bytes do what the design says.
 - `DESIGN.md`: the specification. Sections 3, 6, 7 and 8, and your module's part of section 9, at least.
 - Your test's definition, `tools/model/tests/<id>.py` (lower-case id), and your test runs' reports in `build/test/<ID>/`, when you need to see exactly what a failing case sets up.
 
-Do not read other modules' files (`src/`, `sheets/`), `probes/`, `tests/` or other files under `tools/`. Write your module from the cards.
+Do not read other modules' files (`src/`, `sheets/`), `probes/`, `tests/` or other files under `tools/`. Write your module from the cards. (One exception: card D01 tells you to read `tests/level/game.txt` and `tests/level/README.md`, and nothing else under `tests/`.)
 
 ## The rules
 
-1. The hex file holds hex digits and whitespace only: no comments, no labels. Every byte is exactly two hex digits. One instruction per line.
-2. Type every byte yourself, from the reference card. Never write or run a program that turns instruction names into bytes, or bytes into instruction names (that would be an assembler or a disassembler), in any language. You may use the shell or Python for plain arithmetic: a number's little-endian bytes, a jump distance, a sum.
+1. The hex file holds hex digits and whitespace only: no comments, no labels. Every byte is exactly two hex digits. One instruction per line; a stub (R-CONV-STUB) is typed as one line of 8 bytes, and a row of data (a table row, a string) as one line.
+2. Type every byte yourself, from the reference card. Never write or run a program that turns instruction names into bytes, or bytes into instruction names (that would be an assembler or a disassembler), in any language. You may use the shell or Python for plain arithmetic: a number's little-endian bytes, a jump distance, a sum. Counting tools (`wc`, `grep -c`) are fine too. Data you must transcribe (the maze of D01, strings) is typed by you as well: never generate its hex rows with a script.
 3. Never change the tests, the model, the cards, the fixtures or the tools. If one of them looks wrong, say so in your report.
-4. Unused bytes at the end of the slot are filled with `CC` by the build tool. Do not type them.
+4. Unused bytes at the end of the slot are filled with `CC` by the build tool. Do not type them. (BOOT is the one exception: it types its own `00` fill and `55 AA`, as its card says.)
 
 ## The tools
 

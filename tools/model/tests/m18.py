@@ -33,7 +33,7 @@ def images():
     a.call("M18", note="BACKGROUND")
     a.idpal()
     a.blit()
-    a.sync(screenshot="background", note="ceiling rows 196-208, floor rows 3-14")
+    a.sync(screenshot="background", note="ceiling colours 196-208, floor colours 3-15")
     _guards(a, "after BACKGROUND")
 
     b = TestImage("twice", "BACKGROUND repaints a frame that already holds other pixels", parts=("M18",))
