@@ -1,6 +1,6 @@
 # Crystal Deep: a 3D maze written in bare machine-code bytes
 
-Design document, draft v0.4 (after two reviews, a verification and the workshop). "Crystal Deep" is a working title. Section 14 lists what changed in each draft.
+Design document, v1.0: the game as built (after two reviews, a verification, the workshop and the integration). Section 14 lists what changed in each version.
 
 ## 1. The project
 
@@ -69,10 +69,11 @@ Later ideas: a random maze on every boot, textured floor and ceiling, sprites, a
 ### Web page (phase 8)
 
 One HTML file published as a claude.ai artifact: a retro monitor with a Power button, the screen, controls help, the program's bytes on display and size facts. The program hex is embedded in the page.
-- The emulator is constructed inside the Power button's click handler, so the browser lets the speaker's AudioContext start. Options: `disable_speaker: false`, `disable_mouse: true` (the program never reads the mouse), `autostart: true`.
+- `tools/web` builds it (`build/web/index.html`) from `web/index.html`: it embeds the text of every `src/<ID>.hex` part with its address, and checks that the page's assembly (gaps 0xCC, then zeros to 1,474,560 bytes) equals `tools/build`'s image byte for byte. No emulator file ships with the page.
+- Power on downloads v86 from jsDelivr (about 2.9 MB) and then constructs the emulator, so its AudioContext may be made after the click's user activation has expired: the page records every AudioContext and resumes a suspended one on the next key or pointer press. Options: `disable_speaker: false`, `disable_mouse: true` (the program never reads the mouse), `autostart: true`.
 - The 320×200 screen is shown in a 4:3 box (`aspect-ratio: 4/3`, `image-rendering: pixelated`), like a CRT. The raycaster's wall height assumes this.
-- A click on the screen focuses it ("Click to play" overlay). v86's keyboard adapter listens on the window, calls `preventDefault` for keys it handles, and releases held keys on blur.
-- If the emulator stops with an error, or jsDelivr cannot be reached, the page says so plainly and offers Restart, instead of a black screen.
+- Power on and a click on the screen give the screen the keyboard focus; Tab always leaves it (the page stops Tab before v86 sees it). v86's keyboard adapter listens on the window, calls `preventDefault` for keys it handles, and releases held keys on blur. Touch buttons send scancodes.
+- If jsDelivr cannot be reached, the page says so plainly and Power on tries again with a fresh URL. If the virtual PC stops (its instruction counter stands still for two checks 2 s apart while the page is visible), the page says so; Restart resets the CPU and runs the emulator again, which also restarts a stopped one.
 
 ## 5. Boot sequence (module BOOT, 512 bytes at 0x7C00)
 
@@ -448,6 +449,13 @@ The HUD strings are stored inside each HUD module as ASCII bytes ending in 0.
 - The maze (`tests/level/game.txt`) is an 11 × 11 lattice on odd cells, so row 22 and column 22 are solid; the gate can be reached without mining (it stays sealed); the minimap shows every crystal from the start. Good enough for v1; a better maze is a later idea.
 
 ## 14. Change log
+
+### v1.0 (from the integration)
+
+- The whole game passes `tests/integration/playthrough.py`: 4,502 frames on the real maze from the title through all seven crystals, the gate and the escaped screen back to the title, compared with the model line by line, speaker event by speaker event, and in 13 screenshots pixel by pixel. `planner.py` plans the route; the key script is plain data.
+- `tools/fps` measures the unpatched game by matching title screenshots to the model's camera angle: 59.4 to 60.0 frames per second in v86. One frame's work is about 5 ms (median).
+- `tools/model/compare.py`: speaker events stamped at the same time as BOOT's last breadcrumb belong to the program (the runner's clock has 0.1 ms steps). This fixed MAIN's test; MAIN's bytes did not change.
+- The web page as built (section 4): one file from `tools/web`, the program embedded and assembled in the page, v86 from jsDelivr, the bytes of every part on show, a stopped-PC message.
 
 ### v0.4 (from the workshop: the reference card's checks, the model, the tests and their review)
 
