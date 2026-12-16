@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Crystal Deep module tests: tools/test <ID>
+
+    tools/test M21                  test one module (lint, build every test image, run it, compare, report)
+    tools/test M21 --describe       the test plan in words (what each image checks)
+    tools/test --selftest [ID ...]  prove the tests against the model alone (no program bytes needed)
+    tools/test --list               the modules that have a test
+
+For each test image of the module (tools/model/tests/<id>.py) the tool builds the image with tools/build, runs it
+with tools/run and compares the run with what tools/model expects (tools/model/compare.py). It prints a report
+in plain words: where the output differs, which global or table cell is wrong, which pixels differ, where a
+crash happened (module, offset, line of src/<ID>.hex), what was running during a hang. Run folders go to
+build/test/<ID>/<image>/ (result.json, serial.bin, screenshots, expected and diff pictures, report.txt).
+
+On a pass it writes build/passed/<ID> with the SHA-256 of src/<ID>.hex. A module whose dependency has no pass
+record matching its current file is not tested: 'M21 needs M07 to pass first: run tools/test M07'.
+
+Exit status: 0 every image passed, 1 a test failed, 2 not tested (a missing file, test or dependency).
+"""
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.join(ROOT, "tools")
+sys.path.insert(0, TOOLS)
+import layout  # noqa: E402
+from model import compare, tests  # noqa: E402
+from model import testrun  # noqa: E402
+
+BUILD = os.path.join(TOOLS, "build")
+RUN = os.path.join(TOOLS, "run")
+
+
+def _load_build():
+    loader = importlib.machinery.SourceFileLoader("crystal_build_tool", BUILD)
+    spec = importlib.util.spec_from_loader("crystal_build_tool", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def pass_record(build_dir, mid):
+    return os.path.join(build_dir, "passed", mid)
+
+
+def has_passed(build_dir, src_dir, mid):
+    """True when build/passed/<mid> holds the SHA-256 of the current src/<mid>.hex."""
+    f = os.path.join(src_dir, mid + ".hex")
+    try:
+        with open(pass_record(build_dir, mid)) as p:
+            return os.path.exists(f) and p.read().strip() == sha256_file(f)
+    except OSError:
+        return False
+
+
+def module_label(mid):
+    m = layout.MODULE_BY_ID[mid]
+    return "%s %s" % (mid, m["name"])
+
+
+def dependencies(images, mid):
+    """Modules the images need from src/ besides the module under test (in the order they first appear)."""
+    deps = []
+    for img in images:
+        for d in img.dependencies(mid):
+            if d not in deps:
+                deps.append(d)
+    return deps
+
+
+def module_sizes(src_dir, ids):
+    b = _load_build()
+    sizes = {}
+    for mid in ids:
+        p = os.path.join(src_dir, mid + ".hex")
+        if os.path.exists(p):
+            data, _errs, _toks, _lim = b.check_file(p)
+            sizes[mid] = len(data)
+    return sizes
+
+
+def describe(mid, images, out):
+    mod = layout.MODULE_BY_ID[mid]
+    out("Test plan for %s %s (test definition: tools/model/tests/%s.py)" % (mid, mod["name"], mid.lower()))
+    deps = dependencies(images, mid)
+    out("  slot 0x%04X, at most %d bytes" % (mod["slot"], mod["max_size"]))
+    out("  these modules must have passed their own tests first: %s" % (", ".join(deps) if deps else "none"))
+    out("  how a test runs: each image is built (BOOT, TESTRUN, SYS, the module and the modules it needs, plus fixture")
+    out("  data and a command list), booted in v86, and its serial text, screenshots and speaker events are compared")
+    out("  with what the model (tools/model, written from DESIGN.md) computes for the same commands.")
+    out("  %d image(s):" % len(images))
+    for img in images:
+        out("")
+        for line in img.describe(indent="    ").split("\n"):
+            out("  " + line)
+
+
+def run_tool(argv, **kw):
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+def test_module(args, mid, out=print):
+    src_dir, build_dir = args.src, args.build
+    if mid not in layout.MODULE_BY_ID:
+        out("error: '%s' is not a module id (known: %s)" % (mid, ", ".join(m["id"] for m in layout.MODULES)))
+        return 2
+    mod = tests.load(mid)
+    if mod is None:
+        out("error: there is no test for %s yet (it would be tools/model/tests/%s.py)" % (module_label(mid), mid.lower()))
+        return 2
+    images = list(mod.images())
+    if args.describe:
+        describe(mid, images, out)
+        return 0
+    path = os.path.join(src_dir, mid + ".hex")
+    if not os.path.exists(path):
+        out("error: the module file %s is missing. Write src/%s.hex first; there is nothing to test yet." % (path, mid))
+        return 2
+    deps = dependencies(images, mid)
+    for d in deps:
+        dp = os.path.join(src_dir, d + ".hex")
+        if not os.path.exists(dp):
+            out("%s needs %s to pass first: src/%s.hex does not exist yet (write it, then run tools/test %s)" % (mid, d, d, d))
+            return 2
+        if not has_passed(build_dir, src_dir, d):
+            why = ("it has not passed yet" if not os.path.exists(pass_record(build_dir, d))
+                   else "src/%s.hex changed since it passed" % d)
+            out("%s needs %s to pass first: run tools/test %s (%s)" % (mid, d, d, why))
+            return 2
+    if args.image:
+        images = [i for i in images if i.name == args.image]
+        if not images:
+            out("error: %s has no image named %r" % (mid, args.image))
+            return 2
+    files = [path] + [os.path.join(src_dir, d + ".hex") for d in deps]
+    r = run_tool([sys.executable, BUILD, "lint"] + files)
+    if r.returncode != 0:
+        out((r.stdout + r.stderr).rstrip())
+        out("lint failed: fix the file(s) above, then run tools/test %s again." % mid)
+        return 1
+    problems = mod.precheck(path) if hasattr(mod, "precheck") else []
+    if problems:
+        out("%s: the static checks failed:" % mid)
+        for p in problems:
+            out("  " + p)
+        return 1
+    sizes = module_sizes(src_dir, [mid] + deps)
+    out("%s: lint ok (%s)" % (mid, "; ".join(l.strip() for l in r.stdout.strip().split("\n")[:1])))
+    all_ok = True
+    results = []
+    t_dir = os.path.join(build_dir, "test", mid)
+    for img in images:
+        d = os.path.join(t_dir, img.name)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        label = "%s / image '%s'" % (mid, img.name)
+        out("")
+        out("== %s: %s" % (label, img.about))
+        try:
+            bargs = img.build_args(d, os.path.join(d, "image.img"), src_dir, mid)
+            exp = img.simulate()
+        except testrun.TestError as e:
+            out("the test definition is wrong (not the program): %s" % e)
+            all_ok = False
+            continue
+        b = run_tool([sys.executable, BUILD] + bargs)
+        if b.returncode != 0:
+            out((b.stdout + b.stderr).rstrip())
+            out("the image could not be built: see above.")
+            all_ok = False
+            continue
+        plan_path = os.path.join(d, "plan.json")
+        with open(plan_path, "w") as f:
+            json.dump(img.plan(), f, indent=1)
+        rr = run_tool([RUN, os.path.join(d, "image.img"), "--plan", plan_path, "--out", d])
+        with open(os.path.join(d, "run.txt"), "w") as f:
+            f.write(rr.stdout + rr.stderr)
+        try:
+            with open(os.path.join(d, "result.json")) as f:
+                result = json.load(f)
+        except (OSError, ValueError):
+            result = {"status": "error", "error": "tools/run gave no result.json: " + (rr.stderr or rr.stdout).strip()}
+        if args.verbose:
+            out(rr.stdout.rstrip())
+        rep = compare.compare(exp, result, d, sizes, src_dir, label)
+        text = rep.text()
+        with open(os.path.join(d, "report.txt"), "w") as f:
+            f.write(text + "\n")
+        out(text)
+        out("run folder: %s" % d)
+        for dep in rep.blamed():
+            out("(a PREFLIGHT failure blames a dependency, not %s)" % mid)
+            if dep != mid and os.path.exists(pass_record(build_dir, dep)):
+                os.remove(pass_record(build_dir, dep))
+                out("%s's pass record build/passed/%s is deleted: its own test missed this bug (or the file is not the one "
+                    "that passed). Run tools/test %s again; modules that need it will not run until it passes." % (dep, dep, dep))
+            elif dep != mid:
+                out("%s has no pass record." % dep)
+        results.append((img.name, rep.passed))
+        all_ok = all_ok and rep.passed
+    out("")
+    passed = sum(1 for _n, ok in results if ok)
+    if all_ok and results:
+        os.makedirs(os.path.dirname(pass_record(build_dir, mid)), exist_ok=True)
+        with open(pass_record(build_dir, mid), "w") as f:
+            f.write(sha256_file(path) + "\n")
+        out("%s PASSED: %d of %d image(s). Recorded build/passed/%s." % (mid, passed, len(results), mid))
+        return 0
+    try:
+        os.remove(pass_record(build_dir, mid))
+    except OSError:
+        pass
+    out("%s FAILED: %d of %d image(s) passed." % (mid, passed, len(images)))
+    return 1
+
+
+def selftest(ids, out=print):
+    """For each module's test: simulate it, give the perfect run to the comparison (must pass), then break it in
+    several ways (each must fail with a message that names the problem). No program bytes are used."""
+    ids = [i.upper() for i in ids] if ids else tests.module_ids()
+    bad = 0
+    for mid in ids:
+        mod = tests.load(mid)
+        if mod is None:
+            out("%s: no test file tools/model/tests/%s.py" % (mid, mid.lower()))
+            bad += 1
+            continue
+        try:
+            images = list(mod.images())
+        except testrun.TestError as e:
+            out("%s: the test definition is wrong: %s" % (mid, e))
+            bad += 1
+            continue
+        names = [i.name for i in images]
+        if len(set(names)) != len(names):
+            out("%s: two images share a name: %s" % (mid, names))
+            bad += 1
+            continue
+        for img in images:
+            label = "%s / %s" % (mid, img.name)
+            out("%s: %s" % (label, img.about))
+            work = tempfile.mkdtemp(prefix="selftest-")
+            try:
+                problems = static_checks(img, mid)
+                for p in problems:
+                    out("  " + p)
+                if problems:
+                    bad += 1
+                    continue
+                ok, lines = compare.selftest_image(img, work, None, label)
+                for ln in lines:
+                    out(ln)
+                if not ok:
+                    bad += 1
+                else:
+                    out("  ok")
+            except testrun.TestError as e:
+                out("  the test definition is wrong: %s" % e)
+                bad += 1
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+    out("")
+    out("selftest %s: %d problem(s) in %d module test(s)" % ("PASSED" if not bad else "FAILED", bad, len(ids)))
+    return 0 if not bad else 1
+
+
+def static_checks(img, mid):
+    """Limits of the image that do not need a run."""
+    problems = []
+    desc = img.descriptor_bytes()
+    if len(desc) > layout.DESCRIPTOR_SIZE:
+        problems.append("the descriptor has %d bytes, the area holds %d" % (len(desc), layout.DESCRIPTOR_SIZE))
+    if len(img.fixture_bytes()) > layout.FIXTURE_SIZE:
+        problems.append("the fixture data has %d bytes, the area holds %d" % (len(img.fixture_bytes()), layout.FIXTURE_SIZE))
+    plan = img.plan()
+    allowed = {"timeout_ms", "idle_ms", "syncs", "on_text", "stop", "expect_crash"}
+    extra = set(plan) - allowed
+    if extra:
+        problems.append("the plan has fields tools/run does not know: %s" % sorted(extra))
+    if mid not in layout.MODULE_BY_ID:
+        problems.append("%s is not a module id" % mid)
+    img.placeholder_image()
+    return problems
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="test", description=__doc__.split("\n\n")[0] if False else "Crystal Deep module tests.",
+                                 epilog=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ids", nargs="*", metavar="ID", help="a module id (M21, T01, ...); with --selftest, zero or more")
+    ap.add_argument("--describe", action="store_true", help="print the test plan in words and stop")
+    ap.add_argument("--selftest", action="store_true", help="prove the tests against the model, with no program bytes")
+    ap.add_argument("--list", action="store_true", help="list the modules that have a test")
+    ap.add_argument("--image", metavar="NAME", help="run only this test image")
+    ap.add_argument("--verbose", "-v", action="store_true", help="also print tools/run's own summary")
+    ap.add_argument("--src", default=os.path.join(ROOT, "src"), help="folder with the module files (default: src/)")
+    ap.add_argument("--build", default=os.path.join(ROOT, "build"), help="folder for run folders and pass records (default: build/)")
+    args = ap.parse_args(argv)
+    if args.list:
+        for mid in tests.module_ids():
+            print("%s  %s  (%d image(s))" % (mid, layout.MODULE_BY_ID[mid]["name"], len(tests.images(mid))))
+        return 0
+    if args.selftest:
+        return selftest(args.ids)
+    if len(args.ids) != 1:
+        ap.print_usage(sys.stderr)
+        print("error: give exactly one module id, for example: tools/test M07   (or --selftest, --list)", file=sys.stderr)
+        return 2
+    return test_module(args, args.ids[0].upper())
+
+
+if __name__ == "__main__":
+    try:
+        import signal
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)          # 'tools/test M21 --describe | head' ends quietly
+    except (ImportError, AttributeError, ValueError):
+        pass
+    sys.exit(main())

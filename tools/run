@@ -9,19 +9,24 @@
 //
 // IMAGE      the program image, at most 1,474,560 bytes (the game image has 18,432); the runner pads it with
 //            zeros to exactly 1,474,560 bytes (a shorter floppy makes v86 guess a smaller geometry).
-// --plan     a JSON file (below). Without it the defaults apply: stop at "HALT\n", timeout 20,000 ms.
+// --plan     a JSON file (below). Without it the defaults apply: stop at "HALT\n", total timeout 30,000 ms,
+//            idle timeout 5,000 ms.
 // --out      output folder (created if missing). Default: a new folder /tmp/crystal-run-XXXXXX.
-// --timeout  hang timeout in ms (overrides the plan's timeout_ms).
+// --timeout  total hang timeout in ms (overrides the plan's timeout_ms).
 // The emulator files come from vendor/v86@0.4.0 (run tools/fetch-v86); their SHA-256 (build/index.js,
 // build/binaries.js: DESIGN.md section 4) is checked before every run, and the runner refuses to run on a mismatch.
 //
 // PLAN (JSON; every field optional; unknown fields are an error):
-//   { "timeout_ms": 20000,
+//   { "timeout_ms": 30000, "idle_ms": 5000,
 //     "syncs": { "1": [ {"screenshot": "title"} ],
 //                "2": [ {"keys": ["1C","9C"]}, {"wait_ms": 300}, {"screenshot": "after"} ] },
 //     "on_text": [ {"text": "P", "occurrence": 1, "do": [ {"keys": ["1E","9E"]} ]} ],
 //     "stop": {"text": "HALT\n", "occurrence": 1, "extra_ms": 100},
 //     "expect_crash": false }
+//   timeout_ms  total limit (default 30,000 ms since the emulator started, DESIGN.md section 10, Limits): HANG.
+//   idle_ms   HANG when no serial byte has arrived for this long (default 5,000 ms). The clock is paused while
+//             the runner does the steps of a sync (or of an on_text), because the program is then waiting for
+//             the runner, and starts again when the steps are done.
 //   syncs     SYNC (DESIGN.md section 9, TESTRUN op 8): when the program sends a complete line "S " + 8 uppercase
 //             hex digits (the whole line), the number is looked up (the keys are decimal), its steps are done in
 //             order, then the byte "G" is sent with serial0_send. A sync with no entry just gets "G". While the
@@ -43,7 +48,8 @@
 // CRASH: BOOT's handler sends "X" and four groups of " " + 8 hex digits, then a newline (DESIGN.md section 5);
 // it may follow other text on the line ("BDFVPX 00007E05 00000008 00000046 00000000"). A page error (v86 0.4.0
 // stops with "unreachable" on a triple fault) is a crash too.
-// HANG: the stop condition has not happened within the timeout (default 20,000 ms after the emulator started).
+// HANG: the stop condition has not happened within the total timeout (default 30,000 ms after the emulator
+// started), or no serial byte arrived for idle_ms (default 5,000 ms) while the runner was not doing steps.
 //
 // OUTPUT in DIR:
 //   result.json   see below
@@ -76,7 +82,8 @@
 //   crashes        all handler crash reports (with expect_crash there can be several)
 //   page_errors    [ {t, message} ]
 //   stop           {text, occurrence, extra_ms, t_seen} (t_seen null if the text never arrived)
-//   hang           for status "hang": {last_line, last_line_t, partial_line}; else null
+//   hang           for status "hang": {kind: "idle"|"total", limit_ms, last_line, last_line_t, partial_line};
+//                  else null
 //   console        browser console messages of type error/warning: [ {type, text} ]
 //
 // Environment (diagnostics): CRYSTAL_RUN_SPEAKER_ADAPTER=1 constructs v86 with disable_speaker false (the
@@ -162,12 +169,16 @@ function normalizeSteps(steps, where) {
 
 function normalizePlan(raw, timeoutArg) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Setup('plan must be a JSON object');
-  const known = ['timeout_ms', 'syncs', 'on_text', 'stop', 'expect_crash'];
+  const known = ['timeout_ms', 'idle_ms', 'syncs', 'on_text', 'stop', 'expect_crash'];
   for (const k of Object.keys(raw)) if (!known.includes(k)) throw new Setup('plan: unknown field "' + k + '" (known: ' + known.join(', ') + ')');
-  const plan = { timeout_ms: 20000, syncs: {}, on_text: [], stop: { text: 'HALT\n', occurrence: 1, extra_ms: 100 }, expect_crash: false };
+  const plan = { timeout_ms: 30000, idle_ms: 5000, syncs: {}, on_text: [], stop: { text: 'HALT\n', occurrence: 1, extra_ms: 100 }, expect_crash: false };
   if (raw.timeout_ms !== undefined) {
     if (!Number.isFinite(raw.timeout_ms) || raw.timeout_ms < 1) throw new Setup('plan.timeout_ms must be a positive number');
     plan.timeout_ms = raw.timeout_ms;
+  }
+  if (raw.idle_ms !== undefined) {
+    if (!Number.isFinite(raw.idle_ms) || raw.idle_ms < 1) throw new Setup('plan.idle_ms must be a positive number');
+    plan.idle_ms = raw.idle_ms;
   }
   if (timeoutArg !== null) plan.timeout_ms = timeoutArg;
   if (raw.expect_crash !== undefined) {
@@ -260,7 +271,7 @@ async function main() {
   const outDir = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'crystal-run-'));
   fs.mkdirSync(outDir, { recursive: true });
   const speakerAdapter = process.env.CRYSTAL_RUN_SPEAKER_ADAPTER === '1';
-  const config = { plan, timeout_ms: plan.timeout_ms, speaker_adapter: speakerAdapter };
+  const config = { plan, timeout_ms: plan.timeout_ms, idle_ms: plan.idle_ms, speaker_adapter: speakerAdapter };
 
   let chromium;
   try { ({ chromium } = require('playwright')); }
@@ -343,7 +354,7 @@ function summarize(r, outDir) {
   if (r.crash) out.push('crash: ' + (r.crash.kind === 'handler' ? 'handler line "' + escapeText(r.crash.line, 200) + '" dwords ' + r.crash.dwords.join(' ') + ' at ' + r.crash.t.toFixed(0) + ' ms'
     : 'page error at ' + r.crash.t.toFixed(0) + ' ms: ' + r.crash.message));
   if (r.crashes.length > 1) out.push('handler crash reports: ' + r.crashes.length);
-  if (r.hang) out.push('hang: last line ' + JSON.stringify(r.hang.last_line) + (r.hang.partial_line ? ', then partial "' + escapeText(r.hang.partial_line, 200) + '"' : ''));
+  if (r.hang) out.push('hang (' + (r.hang.kind === 'idle' ? 'no serial output for ' : 'total time over ') + r.hang.limit_ms + ' ms): last line ' + JSON.stringify(r.hang.last_line) + (r.hang.partial_line ? ', then partial "' + escapeText(r.hang.partial_line, 200) + '"' : ''));
   if (r.syncs.length) out.push('syncs: ' + r.syncs.map(s => s.number + '@' + s.t.toFixed(0) + 'ms' + (s.answered_t === null ? '(unanswered)' : '')).join(', '));
   if (r.screenshots.length) out.push('screenshots: ' + r.screenshots.map(s => path.join(outDir, s.png) + ' (' + s.t.toFixed(0) + ' ms)').join(', '));
   if (r.speaker.length) out.push('speaker events:\n' + r.speaker.map(e => '  ' + e.t.toFixed(1) + ' ms ' + e.event + (e.args === null ? '' : ' ' + JSON.stringify(e.args))).join('\n'));

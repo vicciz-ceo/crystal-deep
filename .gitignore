@@ -3,3 +3,4 @@ probes/harness/npm/
 __pycache__/
 *.pyc
 vendor/
+build/

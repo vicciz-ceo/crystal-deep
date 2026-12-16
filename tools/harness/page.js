@@ -13,6 +13,7 @@ const R = window.R = {
   crashes: [], crash: null, page_errors: [], error: null, stop: null, hang: null,
 };
 let t0 = 0;
+let lastActivity = 0, busy = 0;   // idle_ms: time of the last serial byte (or of the end of a step run); busy = step runs in progress
 let lineStart = 0, lineT = null;
 let onTextM = [], stopM = null;
 const now = () => Math.round((performance.now() - t0) * 10) / 10;
@@ -86,7 +87,9 @@ async function runSteps(steps, arrived, sync, log) {
 }
 
 function enqueue(fn) {
-  queue = queue.then(() => R.finished ? null : fn()).catch(e => fail(String((e && e.message) || e)));
+  busy++;   // while the runner does steps the program waits for it: the idle clock is paused
+  queue = queue.then(() => R.finished ? null : fn()).catch(e => fail(String((e && e.message) || e)))
+    .finally(() => { busy--; lastActivity = now(); });
 }
 
 function onSync(n, tArrived) {
@@ -123,6 +126,7 @@ function onChar(c) {
   const t = now();
   const b = (typeof c === 'string' ? c.charCodeAt(0) : c) & 255;
   if (lineT === null) lineT = t;
+  lastActivity = t;
   R.bytes.push(b); R.times.push(t);
   R.text += String.fromCharCode(b);
   if (b === 10) {
@@ -187,8 +191,16 @@ try {
   timers.push(setTimeout(() => {
     const last = R.lines.length ? R.lines[R.lines.length - 1] : null;
     finish('hang', 'the stop condition did not happen within ' + cfg.timeout_ms + ' ms', {
-      hang: { last_line: last ? last.text : null, last_line_t: last ? last.t : null, partial_line: R.text.slice(lineStart) } });
+      hang: { kind: 'total', limit_ms: cfg.timeout_ms, last_line: last ? last.text : null, last_line_t: last ? last.t : null,
+              partial_line: R.text.slice(lineStart) } });
   }, cfg.timeout_ms));
+  timers.push(setInterval(() => {
+    if (R.finished || busy > 0 || now() - lastActivity <= cfg.idle_ms) return;
+    const last = R.lines.length ? R.lines[R.lines.length - 1] : null;
+    finish('hang', 'no serial output for ' + cfg.idle_ms + ' ms (the program is stuck or waiting)', {
+      hang: { kind: 'idle', limit_ms: cfg.idle_ms, last_line: last ? last.text : null, last_line_t: last ? last.t : null,
+              partial_line: R.text.slice(lineStart) } });
+  }, 50));
   R.ready = true;
 } catch (e) {
   fail('page set-up failed: ' + ((e && e.stack) || e));
